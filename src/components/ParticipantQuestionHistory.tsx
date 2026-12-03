@@ -111,7 +111,8 @@ export function ParticipantQuestionHistory({ analyses,
   useEffect(() => {
     if (!newestId) return
     const visible = defaultExpandAll ? history : history.slice(0, 1)
-    setOpenIds(new Set(visible.map((question) => question.id)))
+    const unopened = visible.filter(question => !requestedDetails.current.has(question.id))
+    if (unopened.length) setOpenIds(current => new Set([...current, ...unopened.map(question => question.id)]))
     for (const question of visible) {
       if (requestedDetails.current.has(question.id)) continue
       requestedDetails.current.add(question.id)
@@ -153,9 +154,9 @@ export function ParticipantQuestionHistory({ analyses,
   }
 
   return (
-    <section className="participant-history-section" aria-label={participantText(locale, 'answeredQuestions')}>
+    <section className="participant-history-section" aria-label={participantText(locale, 'questionHistory')}>
       <div className="participant-history-heading">
-        <div><ClockCounterClockwise size={19} /><h2>{participantText(locale, 'answeredQuestions')}</h2></div>
+        <div><ClockCounterClockwise size={19} /><h2>{participantText(locale, 'questionHistory')}</h2></div>
         <button className="ghost-button" type="button" aria-expanded={sectionExpanded} onClick={() => setSectionExpanded((current) => !current)}>
           {sectionExpanded ? <CaretUp size={17} /> : <CaretDown size={17} />}
           {sectionExpanded ? participantText(locale, 'collapseShort') : `${participantText(locale, 'expandShort')} ${history.length}`}
@@ -316,6 +317,10 @@ export function ParticipantQuestionHistory({ analyses,
                     ) : answer && question.type !== 'hotspot' ? (
                       <p className="participant-history-answer"><CheckCircle size={17} />{participantText(locale, 'yourAnswerLabel')}<strong>{answerText(question, answer, locale)}</strong></p>
                     ) : null}
+                    {!loading && !answer && !audio && !quiz?.attempt && !passage && !listeningClip
+                      && ['poll', 'multiple_choice', 'true_false', 'short_answer', 'pronunciation', 'oral_response', 'hotspot'].includes(question.type) && (
+                      <p className="muted">{participantText(locale, 'noAnswerSubmitted')}</p>
+                    )}
                     {/* Sits below what the student handed in, never instead of
                         it: this is what the AI made of the question, and it is
                         worth reading precisely because their own answer is

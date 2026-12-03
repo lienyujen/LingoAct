@@ -46,6 +46,7 @@ test('editing a discussion post saves mixed-language text through participant-ac
   const originalFetch = globalThis.fetch
   const originalDeno = globalThis.Deno
   let handler, saved
+  let sessionStatus = 'active'
   globalThis.Deno = {
     env: { get: key => ({ SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'test-service' })[key] },
     serve: callback => { handler = callback },
@@ -56,19 +57,25 @@ test('editing a discussion post saves mixed-language text through participant-ac
     if (target.pathname.endsWith('/participant_session_keys')) return Response.json({
       participant_id: participantId, participants: { id: participantId, session_id: sessionId, name: 'Learner', locale: 'en' },
     })
+    if (target.pathname.endsWith('/sessions')) return Response.json({ status: sessionStatus })
     assert.ok(target.pathname.endsWith('/board_posts'))
     if (options.method === 'PATCH') saved = JSON.parse(options.body)
     return Response.json({ id: postId, kind: 'text' })
   }
   try {
     await import('../supabase/functions/participant-action/index.ts')
-    const response = await handler(new Request('https://example.supabase.co/functions/v1/participant-action', {
+    const submit = () => handler(new Request('https://example.supabase.co/functions/v1/participant-action', {
       method: 'POST', body: JSON.stringify({
         action: 'edit_board_post', sessionId, participantId, participantToken: 'x'.repeat(32), postId, body,
       }),
     }))
+    const response = await submit()
     assert.equal(response.status, 200, await response.clone().text())
     assert.equal(saved.body, body)
+    sessionStatus = 'ended'
+    saved = undefined
+    assert.equal((await submit()).status, 409)
+    assert.equal(saved, undefined)
   } finally {
     globalThis.fetch = originalFetch
     globalThis.Deno = originalDeno

@@ -82,7 +82,7 @@ export function BoardReviewPage() {
         <img alt={uiText("討論板主題")} className="board-review-image" src={snapshot.imageUrl} />
       )}
       <BoardWall
-        anonymous={Boolean(snapshot?.posts.some((post) => post.anonymous_at_display))}
+        anonymous={snapshot?.anonymousEnabled ?? (snapshot?.posts.length ? snapshot.posts.some(post => post.anonymous_at_display) : true)}
         busy={busy}
         posts={snapshot?.posts || []}
         reactions={snapshot?.reactions || []}

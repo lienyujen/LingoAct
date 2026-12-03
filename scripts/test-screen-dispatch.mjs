@@ -7,6 +7,7 @@ import { screenDispatchQuestion, supportingScreenQuestion } from '../src/lib/scr
 import { readingVocabularyContext } from '../supabase/functions/_shared/chinese-word-matching.ts'
 import { MAX_RECORDING_SECONDS } from '../supabase/functions/_shared/recording-limits.ts'
 import { adaptStudentPrompt } from '../supabase/functions/_shared/student-prompt.ts'
+import { boardAuthorName } from '../src/lib/boardCards.ts'
 import { asksForTranslation, splitWrittenAssessmentPrompt } from '../supabase/functions/_shared/written-assessment.ts'
 
 const source = readFileSync('supabase/functions/presenter-action/index.ts', 'utf8')
@@ -75,9 +76,29 @@ test('the real create_question handler keeps current tasks and boards alive for 
     assert.equal(result.status, 200)
     assert.equal(rows.questions.find(row => row.id === 'task').status, type === 'send_screen' ? 'active' : 'stopped')
     assert.equal(rows.sessions[0].current_question_id, type === 'send_screen' ? 'task' : 'created')
-    assert.equal(rows.questions.find(row => row.id === 'board').status, type === 'board' ? 'stopped' : 'active')
+    assert.equal(rows.questions.find(row => row.id === 'board').status, 'active')
     assert.equal(rows.screenshots.length, 1)
   }
+})
+
+test('reopening a discussion board leaves the other board open', async () => {
+  const handler = source.slice(source.indexOf("    if (action === 'set_board_open')"), source.indexOf("    // Changing what the board accepts"))
+  const rows = { questions: [
+    { ...old, id: 'first-board', type: 'board', status: 'stopped' },
+    { ...old, id: 'second-board', type: 'board' },
+  ], sessions: [{ id: 'class', board_question_id: 'second-board' }] }
+  const result = await vm.runInNewContext(js(`(async()=>{${handler}})()`), {
+    action: 'set_board_open', input: { questionId: 'first-board', open: true },
+    sessionId: 'class', supabase: database(rows), validUuid: () => true,
+    jsonResponse: (data, status = 200) => ({ data, status }),
+  })
+  assert.equal(result.status, 200)
+  assert.deepEqual(rows.questions.map(question => question.status), ['active', 'active'])
+})
+
+test('a blank discussion author uses the display nickname', () => {
+  assert.equal(boardAuthorName({ participant_name: '  ' }, '學員 abc123'), '學員 abc123')
+  assert.equal(boardAuthorName({ participant_name: '小林' }, '學員 abc123'), '小林')
 })
 
 test('the student loader retains quiz, answer, reading passage and source image beside the supporting screenshot', async () => {
@@ -107,6 +128,27 @@ test('the student loader retains quiz, answer, reading passage and source image 
     assert.equal(state.setQuizData.questionId, task.id)
     assert.equal(calls[0].questionId, task.id)
   }
+})
+
+test('students keep distinct boards and see only each board’s shared screenshot', async () => {
+  const start = participant.indexOf('    const participantAnswers =')
+  const body = participant.slice(start, participant.indexOf('    const listeningQuestions =', start))
+  const firstBoard = q('first-board', 'board', '2026-11-12T01:01:00Z', { screenshot_id: 'shared', share_screenshot: true })
+  const secondBoard = q('second-board', 'board', '2026-11-12T01:02:00Z', { status: 'stopped', screenshot_id: 'hidden', share_screenshot: false })
+  const draftBoard = q('draft-board', 'board', '2026-11-12T01:03:00Z', { status: 'draft' })
+  const state = {}
+  const context = {
+    allQuestions: [old, firstBoard, secondBoard, draftBoard], allAnswers: [], requestId: 1, loadSequence: { current: 1 },
+    supabase: { from(table) {
+      return { select: () => ({ in: (_, ids) => ({ data: table === 'screenshots' ? Array.from(ids, id => ({ id })) : [] }) }) }
+    } },
+    setHistoryPassages() {}, setHistoryAnswers() {},
+    setBoardQuestions: boards => { state.boards = Array.from(boards, board => board.id) },
+    setHistoryQuestions: questions => { state.history = Array.from(questions, question => question.id) },
+    setHistoryScreenshots: screenshots => { state.screenshots = Object.keys(screenshots) },
+  }
+  await vm.runInNewContext(js(`(async()=>{${body}})()`), context)
+  assert.deepEqual(state, { boards: ['first-board', 'second-board'], history: ['task'], screenshots: ['shared'] })
 })
 
 test('teacher dispatch keeps stop and grading controls on the response activity while retaining both rows', () => {

@@ -20,3 +20,7 @@ export function isImageCard(post: Pick<BoardPost, 'kind' | 'mime_type'>) {
 export function boardFileName(post: Pick<BoardPost, 'storage_path'>) {
   return decodeURIComponent(post.storage_path?.split('/').pop() || '')
 }
+
+export function boardAuthorName(post: Pick<BoardPost, 'participant_name'>, fallback: string) {
+  return post.participant_name?.trim() || fallback
+}

@@ -491,7 +491,7 @@ export function PresenterPage() {
     setQuestion(target)
     setQuestions(current => {
       const stopped = current.map(item => (typeof created === 'string' || created.type !== 'send_screen')
-        && item.id !== id && item.status === 'active' ? { ...item, status: 'stopped' as const } : item)
+        && item.type !== 'board' && item.id !== id && item.status === 'active' ? { ...item, status: 'stopped' as const } : item)
       return typeof created === 'string' ? stopped : [...stopped.filter(item => item.id !== created.id), created]
     })
     setAnswers([])

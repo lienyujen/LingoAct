@@ -7,6 +7,7 @@ export type BoardSnapshot = {
   posts: BoardPost[]
   reactions: BoardReaction[]
   imageUrl: string | null
+  anonymousEnabled?: boolean
 }
 
 // The presenter reads the wall through the edge function rather than from the
@@ -25,6 +26,7 @@ export async function loadBoard(sessionId: string, questionId: string): Promise<
   if (!data?.question) throw new Error(data?.message || '讀取討論板失敗。')
   return {
     question: data.question as Question,
+    anonymousEnabled: data.anonymousEnabled,
     posts: (data.posts || []) as BoardPost[],
     reactions: (data.reactions || []) as BoardReaction[],
     imageUrl: (data.imageUrl as string | null) || null,

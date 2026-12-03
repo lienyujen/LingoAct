@@ -1,6 +1,8 @@
+import { participantText } from '../lib/participantI18n'
+import { usePresenterLocale } from '../lib/presenterI18n'
 import { uiText } from '../lib/uiText'
 import { DownloadSimple, Eye, EyeSlash, PushPin, PushPinSlash } from '@phosphor-icons/react'
-import { boardFileName, isImageCard } from '../lib/boardCards'
+import { boardAuthorName, boardFileName, isImageCard } from '../lib/boardCards'
 import { repliesByParent, sortedBoardPosts } from '../lib/boardData'
 import type { BoardPost, BoardReaction } from '../types'
 
@@ -18,6 +20,7 @@ type Props = {
 // window that fills the screen. The only difference is whether each card
 // carries its moderation controls, which is what onSetState decides.
 export function BoardWall({ anonymous, busy, posts, reactions, onSetState }: Props) {
+  const locale = usePresenterLocale()
   const cards = sortedBoardPosts(posts)
   const replies = repliesByParent(posts)
 
@@ -39,7 +42,7 @@ export function BoardWall({ anonymous, busy, posts, reactions, onSetState }: Pro
               {/* The presenter always sees the name. Anonymity is what the
                   class was shown, not a fact about the card, and the person
                   giving out points has to know whose work it is. */}
-              <strong>{card.participant_name}</strong>
+              <strong>{boardAuthorName(card, participantText(locale, 'boardGuestName', { id: card.participant_id.slice(0, 6) }))}</strong>
               {anonymous && <span className="board-wall-tag">{uiText("班上匿名")}</span>}
               {card.deleted_at && <span className="board-wall-tag">{uiText("學生刪除")}</span>}
               {card.hidden_at && <span className="board-wall-tag">{uiText("已收起")}</span>}
@@ -70,7 +73,7 @@ export function BoardWall({ anonymous, busy, posts, reactions, onSetState }: Pro
             {childReplies.length > 0 && (
               <ul className="board-wall-replies">
                 {childReplies.map((reply) => (
-                  <li key={reply.id}><strong>{reply.participant_name}</strong>{reply.body}</li>
+                  <li key={reply.id}><strong>{boardAuthorName(reply, participantText(locale, 'boardGuestName', { id: reply.participant_id.slice(0, 6) }))}</strong>{reply.body}</li>
                 ))}
               </ul>
             )}

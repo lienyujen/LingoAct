@@ -155,8 +155,7 @@ export function ParticipantPage() {
   // The passage for whatever the class is on, when that question has one.
   const [passage, setPassage] = useState<ReadingPassageRow | null>(null)
   const [passageImageUrl, setPassageImageUrl] = useState<string | null>(null)
-  const [boardQuestion, setBoardQuestion] = useState<Question | null>(null)
-  const [boardImageUrl, setBoardImageUrl] = useState<string | null>(null)
+  const [boardQuestions, setBoardQuestions] = useState<Question[]>([])
   const [error, setError] = useState('')
   const [sessionChecked, setSessionChecked] = useState(false)
   const [preferredLocale, setLocale] = useState<ParticipantLocale>(() => participantLocaleFromStorage(undefined, sessionId))
@@ -226,7 +225,7 @@ export function ParticipantPage() {
     const cache = readCache.current
     cache.scope(JSON.stringify([sessionId, participantId, locale]))
     const read = cache.read.bind(cache)
-    const [{ data: sessionData, error: sessionError }, { data: participantData }, { data: exitTicketData }, { data: sharedContentData }, { data: buzzerData }, { data: allQuestions }, { data: allAnswers }, { data: sessionQuizzes }] = await Promise.all([
+    const [{ data: sessionData, error: sessionError }, { data: participantData }, { data: exitTicketData }, { data: sharedContentData }, { data: buzzerData }, { data: allQuestions }, { data: allAnswers }] = await Promise.all([
       read('sessions', () => supabase.from('sessions').select('*').eq('id', sessionId).maybeSingle(), 15000),
       read('participants', () => supabase.from('participants').select('*').eq('id', participantId).single(), 30000),
       read('exit_tickets', () => supabase.from('exit_tickets').select('*').eq('session_id', sessionId).eq('participant_id', participantId).maybeSingle(), 60000),
@@ -234,7 +233,6 @@ export function ParticipantPage() {
       read('session_events', () => supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').order('created_at', { ascending: false }).limit(1).maybeSingle(), 60000),
       read('questions', () => supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at'), 60000),
       read('answers', () => supabase.from('answers').select('*').eq('session_id', sessionId).eq('participant_id', participantId).order('submitted_at'), 30000),
-      read('quizzes', () => supabase.from('quizzes').select('question_id, requested_type').eq('session_id', sessionId), 5000),
     ])
     if (requestId !== loadSequence.current) return
     if (sessionError) return
@@ -373,7 +371,7 @@ export function ParticipantPage() {
       setPassage(null)
       setPassageImageUrl(null)
     }
-    const historySignature = JSON.stringify([allQuestions, allAnswers, sessionQuizzes, locale, nextSession?.status, historyEpoch.current])
+    const historySignature = JSON.stringify([allQuestions, allAnswers, locale, nextSession?.status, historyEpoch.current])
     if (loadedHistorySignature.current !== historySignature) {
     // What the AI made of each question, kept the way the student's own answers
     // are kept: a newly dispatched question does not take the last one's
@@ -399,24 +397,10 @@ export function ParticipantPage() {
         .map((row) => [row.question_id as string, row.output_json as QuestionAnalysis]),
     ))
     const participantAnswers = (allAnswers || []) as Answer[]
-    const answeredQuestionIds = new Set(participantAnswers.map((item) => item.question_id))
-    // Flashcards are class material as well as an answer activity. Keep every
-    // deck in history even when this student only reviewed it and never sent a
-    // try, so it remains available after another activity or after class.
-    for (const quiz of sessionQuizzes || []) {
-      if (quiz.requested_type === 'flashcard') answeredQuestionIds.add(quiz.question_id)
-    }
-    // Teacher audio is durable class material, even when it was sent as
-    // listen-only and therefore produced no answer row. Keep every dispatched
-    // clip in history so it survives the next activity and the end of class.
-    for (const item of (allQuestions || []) as Question[]) {
-      if (item.type === 'send_screen' || item.listening_clip_id || (item.teaching_mode && item.status !== 'draft')) answeredQuestionIds.add(item.id)
-    }
-    // A passage is course material, not a submission. An article sent to be
-    // read produces no answer row at all, and a reading quiz keeps only its
-    // score — so without this the text and its vocabulary vanish the moment
-    // the teacher moves on, which is exactly what a student wants back.
-    const dispatchedIds = ((allQuestions || []) as Question[]).filter((item) => item.status !== 'draft').map((item) => item.id)
+    const dispatched = ((allQuestions || []) as Question[]).filter(item => item.status !== 'draft')
+    const boards = dispatched.filter(item => item.type === 'board')
+    const history = dispatched.filter(item => item.type !== 'board')
+    const dispatchedIds = history.map(item => item.id)
     const passagesByQuestion: Record<string, ReadingPassageRow> = {}
     if (dispatchedIds.length) {
       const { data: historyPassageData } = await supabase
@@ -424,22 +408,20 @@ export function ParticipantPage() {
       if (requestId !== loadSequence.current) return
       for (const row of (historyPassageData || []) as ReadingPassageRow[]) {
         passagesByQuestion[row.question_id] = readingVocabularyContext(row, nextSession)
-        answeredQuestionIds.add(row.question_id)
       }
     }
     setHistoryPassages(passagesByQuestion)
 
-    const answeredQuestions = ((allQuestions || []) as Question[]).filter((item) => item.status !== 'draft' && answeredQuestionIds.has(item.id))
     setHistoryAnswers(participantAnswers)
-    setHistoryQuestions(answeredQuestions)
+    setHistoryQuestions(history)
+    setBoardQuestions(boards)
 
     // share_screenshot is the teacher's decision about whether the class may
     // see the material a question was built from, and it does not expire when
     // the question does. History was showing every capture regardless, which
     // handed back the source page of a reading whose teacher had deliberately
     // withheld it.
-    const screenshotIds = [...new Set(answeredQuestions
-      .filter((item) => item.share_screenshot !== false)
+    const screenshotIds = [...new Set([...history.filter(item => item.share_screenshot !== false), ...boards.filter(item => item.share_screenshot)]
       .map((item) => item.screenshot_id)
       .filter((id): id is string => Boolean(id)))]
     if (screenshotIds.length) {
@@ -450,7 +432,7 @@ export function ParticipantPage() {
       setHistoryScreenshots({})
     }
 
-    const listeningQuestions = answeredQuestions.filter((item) => Boolean(item.listening_clip_id))
+    const listeningQuestions = history.filter((item) => Boolean(item.listening_clip_id))
     if (listeningQuestions.length) {
       const clips = await Promise.all(listeningQuestions.map(async (item) => [
         item.id,
@@ -478,27 +460,6 @@ export function ParticipantPage() {
     }
 
     loadedHistorySignature.current = historySignature
-    }
-
-    // The board is loaded separately from the current question because it is
-    // not one: the presenter opens it for a topic and carries on dispatching
-    // other questions, and the class has to be able to go back to it the whole
-    // time. It sits on the page alongside whatever they are being asked now.
-    if (nextSession?.board_question_id) {
-      const { data: boardData } = await read(`questions:${nextSession.board_question_id}`, () => supabase
-        .from('questions').select('*').eq('id', nextSession.board_question_id!).maybeSingle())
-      const nextBoard = boardData as Question | null
-      setBoardQuestion(nextBoard)
-      if (nextBoard?.screenshot_id && nextBoard.share_screenshot) {
-        const { data } = await read(`screenshots:${nextBoard.screenshot_id}`, () => supabase
-          .from('screenshots').select('*').eq('id', nextBoard.screenshot_id!).maybeSingle())
-        setBoardImageUrl((data as { public_url: string } | null)?.public_url || null)
-      } else {
-        setBoardImageUrl(null)
-      }
-    } else {
-      setBoardQuestion(null)
-      setBoardImageUrl(null)
     }
 
   }, [locale, markSessionGone, participantId, participantToken, sessionId])
@@ -997,6 +958,18 @@ export function ParticipantPage() {
     }
   }
 
+  const discussionBoards = participant && participantToken && session && boardQuestions.map(board => (
+    <ParticipantBoard
+      key={board.id}
+      imageUrl={board.screenshot_id && board.share_screenshot ? historyScreenshots[board.screenshot_id]?.public_url ?? null : null}
+      locale={locale}
+      participant={participant}
+      participantToken={participantToken}
+      question={board}
+      session={session}
+    />
+  ))
+
   if (session?.status === 'ended') {
     return (
       <main className="participant-page participant-ended-page">
@@ -1061,6 +1034,7 @@ export function ParticipantPage() {
             />
           </section>
         )}
+        {discussionBoards}
         {/* Files stay downloadable after class until the presenter deletes the session. */}
         <ParticipantSharedFiles locale={locale} sessionId={sessionId} live={false} />
         <ParticipantQuestionHistory
@@ -1297,21 +1271,7 @@ export function ParticipantPage() {
         onDiscardAudio={discardAudio}
         onSubmitAudio={submitAudio}
       />}
-      {/* Sits between the current question and the danmaku field: the board is
-          somewhere the class goes back to, not something they are being asked
-          right now, so it stays put while questions come and go above it. */}
-      {/* Above the question, because the question is about it. */}
-      {boardQuestion && participant && participantToken && session && (
-        <ParticipantBoard
-          imageUrl={boardImageUrl}
-          locale={locale}
-          locked={onBreak}
-          participant={participant}
-          participantToken={participantToken}
-          question={boardQuestion}
-          session={session}
-        />
-      )}
+      {discussionBoards}
       <ParticipantQuestionHistory
         flashcardStrokePractice={flashcardStrokePractice}
         strokePractice={strokePractice}

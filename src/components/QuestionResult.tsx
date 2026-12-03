@@ -659,10 +659,10 @@ function BoardResults(props: Props & { question: Question }) {
   }, [question.id, question.session_id, t])
 
   const live = snapshot?.question
-  const revealed = Boolean(live?.board_revealed_at ?? question.board_revealed_at)
+  const revealed = Boolean(live ? live.board_revealed_at : question.board_revealed_at)
   const open = (live?.status ?? question.status) === 'active'
   const formats = (live?.board_formats ?? question.board_formats ?? []) as BoardPostKind[]
-  const maxPosts = live?.board_max_posts ?? question.board_max_posts
+  const maxPosts = live ? live.board_max_posts : question.board_max_posts
   const cards = (snapshot?.posts || []).filter((post) => !post.reply_to)
   const contributors = new Set(cards.filter((post) => !post.deleted_at).map((post) => post.participant_id)).size
 
@@ -762,7 +762,7 @@ function BoardResults(props: Props & { question: Question }) {
       {!open && <p className="muted">{t('boardEnded')}</p>}
 
       <BoardWall
-        anonymous={Boolean(snapshot?.posts.some((post) => post.anonymous_at_display))}
+        anonymous={props.anonymousEnabled}
         busy={busy}
         posts={snapshot?.posts || []}
         reactions={snapshot?.reactions || []}
@@ -868,7 +868,7 @@ export function QuestionResult(props: Props) {
   // through the same rows — so it reads back through the same panel.
   // 圖上點選 hands back coordinates rather than answers, so it reads nothing
   // like the other panels and gets its own.
-  if (question.type === 'board') return <BoardResults {...props} question={question} />
+  if (question.type === 'board') return <BoardResults key={question.id} {...props} question={question} />
 
   if (question.type === 'hotspot') return <HotspotResults {...props} question={question} />
 

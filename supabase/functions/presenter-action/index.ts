@@ -2228,7 +2228,7 @@ Deno.serve(async (req) => {
       if (questionError) throw questionError
       if (!question || question.type !== 'board') return jsonResponse({ message: '這一題不是討論板。' }, 404)
 
-      const [{ data: posts, error: postError }, { data: shot }] = await Promise.all([
+      const [{ data: posts, error: postError }, { data: shot }, { data: boardSession, error: boardSessionError }] = await Promise.all([
         supabase.from('board_posts')
           .select('*')
           .eq('question_id', questionId).eq('session_id', sessionId)
@@ -2236,8 +2236,10 @@ Deno.serve(async (req) => {
         question.screenshot_id
           ? supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()
           : Promise.resolve({ data: null }),
+        supabase.from('sessions').select('anonymous_enabled').eq('id', sessionId).single(),
       ])
       if (postError) throw postError
+      if (boardSessionError) throw boardSessionError
 
       const withUrls = await attachBoardUrls(supabase, posts || [])
       const ids = withUrls.map((post) => post.id)
@@ -2248,6 +2250,7 @@ Deno.serve(async (req) => {
 
       return jsonResponse({
         question,
+        anonymousEnabled: boardSession?.anonymous_enabled ?? true,
         posts: withUrls,
         reactions: reactions || [],
         imageUrl: shot?.public_url || null,
@@ -2279,9 +2282,6 @@ Deno.serve(async (req) => {
       return jsonResponse({ revealedAt: data.board_revealed_at })
     }
 
-    // Closing and reopening. The cards stay and stay readable either way; what
-    // stops and starts is posting. Reopening also makes it the session's board
-    // again, so it comes back to the class's page.
     if (action === 'set_board_open') {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
@@ -2296,26 +2296,10 @@ Deno.serve(async (req) => {
       if (!data) return jsonResponse({ message: '找不到這個討論板。' }, 404)
 
       if (open) {
-        // Reopening one board puts away whichever other one was out, for the
-        // same reason opening one does: two walls at once is a filing problem
-        // the class should not be handed mid-lesson.
-        const { data: previous } = await supabase
-          .from('sessions').select('board_question_id').eq('id', sessionId).maybeSingle()
-        const previousBoardId = previous?.board_question_id as string | null | undefined
-        if (previousBoardId && previousBoardId !== questionId) {
-          await supabase.from('questions')
-            .update({ status: 'stopped', stopped_at: new Date().toISOString() })
-            .eq('id', previousBoardId).eq('session_id', sessionId)
-        }
         const { error: sessionError } = await supabase.from('sessions')
           .update({ board_question_id: questionId }).eq('id', sessionId)
         if (sessionError) throw sessionError
       }
-      // Closing deliberately does NOT clear board_question_id. The wall stays
-      // on the class's page with everything on it; what stops is writing to
-      // it. Clearing it took the whole discussion off their screens, which is
-      // the opposite of what closing a discussion should do — the reading is
-      // the part worth keeping.
       return jsonResponse({ status: data.status })
     }
 
@@ -2578,22 +2562,7 @@ Deno.serve(async (req) => {
         .single()
       if (questionError) throw questionError
 
-      // Opening a second board closes the first: two walls at once is a filing
-      // problem the class should not be handed mid-lesson. Which board is open
-      // is remembered on the session rather than read from the current
-      // question, because a board outlives the question the class moved on to.
       if (type === 'board') {
-        const { data: previous } = await supabase
-          .from('sessions').select('board_question_id').eq('id', sessionId).maybeSingle()
-        const previousBoardId = previous?.board_question_id as string | null | undefined
-        if (previousBoardId && previousBoardId !== question.id) {
-          const { error: closeError } = await supabase
-            .from('questions')
-            .update({ status: 'stopped', stopped_at: new Date().toISOString() })
-            .eq('id', previousBoardId)
-            .eq('session_id', sessionId)
-          if (closeError) throw closeError
-        }
         const { error: boardError } = await supabase
           .from('sessions').update({ board_question_id: question.id }).eq('id', sessionId)
         if (boardError) throw boardError

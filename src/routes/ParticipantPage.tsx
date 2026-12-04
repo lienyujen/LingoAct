@@ -1,3 +1,4 @@
+import { groupText } from '../lib/groupText'
 import { ParticipantGroupChoice } from '../components/ParticipantGroupChoice'
 import type { ClassroomGroupState } from '../types'
 import { answerDeadline } from '../lib/questionTiming'
@@ -198,7 +199,7 @@ export function ParticipantPage() {
     const { data, error } = await requireSupabase().functions.invoke('participant-action', {
       body: { action: 'choose_classroom_group', sessionId, participantId, participantToken, ...choice },
     })
-    if (error || !data?.groups) throw new Error(await participantFunctionMessage(error, '無法選組。'))
+    if (error || !data?.groups) throw new Error(groupText(locale, await participantFunctionMessage(error, '無法選組。')))
     const next = data.groups as ClassroomGroupState
     setSession(current => current?.classroom_groups?.round === choice.round ? { ...current, classroom_groups: next } : current)
     readCache.current.invalidate('sessions')
@@ -1123,8 +1124,8 @@ export function ParticipantPage() {
                 {myGroup && (
                   <span className="participant-group-standing">
                     <span aria-hidden="true">{myGroup.icon}</span><strong>{myGroup.name}</strong>
-                    {groupRank && <span>{locale === 'en' ? 'Avg.' : '平均'} {new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(groupRank.average)}
-                      {' · '}{locale === 'en' ? 'Rank' : '組排名'} {groupRank.rank}/{groupRank.total}</span>}
+                    {groupRank && <span>{groupText(locale, '平均')} {new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(groupRank.average)}
+                      {' · '}{groupText(locale, '組排名')} {groupRank.rank}/{groupRank.total}</span>}
                   </span>
                 )}
               </div>

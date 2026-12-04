@@ -1,3 +1,4 @@
+import { groupText } from '../lib/groupText'
 import { groupStandings } from '../lib/classroomGroups'
 import { ManualClassroomGroups } from '../components/ManualClassroomGroups'
 import { onlineClassIds } from '../lib/classroomProjection'
@@ -417,7 +418,7 @@ export function RosterPage() {
       <header className="roster-heading">
         <h1><Users size={17} />{t('rosterTitle')}</h1>
         <span className="roster-heading-actions">
-          <button type="button" className="ghost-button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(open => !open)}>分組</button>
+          <button type="button" className="ghost-button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(open => !open)}>{groupText(locale, "分組")}</button>
           <button
             aria-label={t('rosterManageLabel')}
             className="icon-button ghost-button"
@@ -440,7 +441,7 @@ export function RosterPage() {
       </header>
       {groupsOpen && <ManualClassroomGroups sessionId={sessionId} participants={participants} onlineIds={[...onlineParticipantIds]} state={session?.classroom_groups} onUpdate={groups => setSession(current => current ? { ...current, classroom_groups: groups } : current)} />}
       {groupsOpen && session?.classroom_groups && (
-        <ol className="classroom-group-ranks">
+        <ol className="classroom-group-ranks" aria-label={groupText(locale, "小組排行榜")}>
           {Array.from(groupStandings(session.classroom_groups, rows.flatMap(row => row.participation ? [{
             id: row.participation.participant.id, score: row.participation.score + row.points,
           }] : [])).values()).map(group => (

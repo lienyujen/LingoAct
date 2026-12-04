@@ -1,3 +1,5 @@
+import { usePresenterLocale } from '../lib/presenterI18n'
+import { groupText } from '../lib/groupText'
 import { useEffect, useMemo, useState } from 'react'
 import type { ClassroomGroupState, Participant } from '../types'
 import { readClassroomGroups, splitClassroomByScore } from '../lib/classroomGroups'
@@ -11,6 +13,7 @@ export function GroupDispatchPicker({ roster, onChange }: {
   roster: GroupDispatchRoster
   onChange: (ids: string[] | undefined) => void
 }) {
+  const locale = usePresenterLocale()
   const { sessionId, participants } = roster
   const [mode, setMode] = useState<Mode | ''>('')
   const [savedGroups, setGroups] = useState<ClassroomGroups>({})
@@ -55,7 +58,7 @@ export function GroupDispatchPicker({ roster, onChange }: {
     try {
       setGroups(splitClassroomByScore(await loadClassroomGroupScores(sessionId, members)))
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '無法讀取本場分數。')
+      setError(caught instanceof Error ? caught.message : groupText(locale, "無法讀取本場分數。"))
     } finally {
       setLoading(false)
     }
@@ -63,19 +66,19 @@ export function GroupDispatchPicker({ roster, onChange }: {
 
   return (
     <fieldset className="group-dispatch">
-      <legend>派送對象</legend>
+      <legend>{groupText(locale, "派送對象")}</legend>
       <label>
-        <select aria-label="派送對象" disabled={loading} value={mode} onChange={event => void chooseMode(event.target.value as Mode | '')}>
-          <option value="">全班</option>
-          <option value="score">分組派題 · 分數前後半</option>
-          <option value="manual">分組派題 · 手動組別</option>
+        <select aria-label={groupText(locale, "派送對象")} disabled={loading} value={mode} onChange={event => void chooseMode(event.target.value as Mode | '')}>
+          <option value="">{groupText(locale, "全班")}</option>
+          <option value="score">{groupText(locale, "分組派題 · 分數前後半")}</option>
+          <option value="manual">{groupText(locale, "分組派題 · 手動組別")}</option>
         </select>
       </label>
-      {loading && <p className="muted">正在讀取本場分數…</p>}
+      {loading && <p className="muted">{groupText(locale, "正在讀取本場分數…")}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {mode === 'manual' && !Object.keys(groups).length && <p className="muted">請先到教師端的名單視窗建立手動組別。</p>}
+      {mode === 'manual' && !Object.keys(groups).length && <p className="muted">{groupText(locale, "請先到教師端的名單視窗建立手動組別。")}</p>}
       {mode === 'manual' && Object.keys(groups).length > 0 && (
-        <p className="muted">尚未分組 {members.filter(member => !Object.values(groups).some(ids => ids.includes(member.id))).length} 人</p>
+        <p className="muted">{groupText(locale, "尚未分組 {n} 人", { n: members.filter(member => !Object.values(groups).some(ids => ids.includes(member.id))).length })}</p>
       )}
       {mode && <div className="group-dispatch-choices">{Object.entries(groups).map(([name, ids]) => {
         const group = manual?.groups.find(item => item.id === name)
@@ -84,15 +87,15 @@ export function GroupDispatchPicker({ roster, onChange }: {
           <label className="group-dispatch-option" key={name}>
             <input type="checkbox" disabled={!size} checked={selected.includes(name)}
               onChange={event => setSelected(current => event.target.checked ? [...current, name] : current.filter(value => value !== name))} />
-            <span>{group ? group.icon + ' ' + group.name : name}<small>（{size} 人）</small></span>
+            <span>{group ? group.icon + ' ' + group.name : groupText(locale, name)}<small>{groupText(locale, "（{n} 人）", { n: size })}</small></span>
           </label>
         )
       })}</div>}
       {mode && (
         <div className="group-dispatch-preview" aria-live="polite">
-          <strong>派送預覽 · {preview.length} 人（含離線）</strong>
+          <strong>{groupText(locale, "派送預覽 · {n} 人（含離線）", { n: preview.length })}</strong>
           {preview.length ? <ul>{preview.map(member => <li key={member.id}>{member.name}</li>)}</ul>
-            : <p className="muted">請勾選至少一個有學員的組別。</p>}
+            : <p className="muted">{groupText(locale, "請勾選至少一個有學員的組別。")}</p>}
         </div>
       )}
     </fieldset>

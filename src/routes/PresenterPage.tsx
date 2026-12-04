@@ -1,3 +1,4 @@
+import { groupText } from '../lib/groupText'
 import { AssignmentProgress } from '../components/AssignmentProgress'
 import { createRealtimeSnapshot } from '../lib/realtimeSnapshot'
 import { onlineClassIds } from '../lib/classroomProjection'
@@ -1364,7 +1365,7 @@ export function PresenterPage() {
     try {
       // Unticked means the question goes out on its own: the same dispatch
       // with nothing attached, which is what the 不用背景 entry point used to do.
-      if (draft.targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken: requirePresenterToken() }, '請更新 Supabase 後再分組派送。')
+      if (draft.targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken: requirePresenterToken() }, groupText(locale, '請更新 Supabase 後再分組派送。'))
       await uploadQuestionScreenshot(draft.sendScreenshot === false ? null : captureFile, draft)
       setCaptureFile(null)
       setCapturePreviewUrl(null)
@@ -1941,7 +1942,7 @@ export function PresenterPage() {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
-      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, '請更新 Supabase 後再分組派送。')
+      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, groupText(locale, '請更新 Supabase 後再分組派送。'))
       const data = await callPresenter({
         action: 'create_custom_quiz',
         targetParticipantIds,
@@ -2035,7 +2036,7 @@ export function PresenterPage() {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
-      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, '請更新 Supabase 後再分組派送。')
+      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, groupText(locale, '請更新 Supabase 後再分組派送。'))
       const data = await callPresenter({
         action: 'create_file_request', sessionId, presenterToken, promptText, useOriginalPrompt, targetParticipantIds,
       }, t('collectStartFailed'))

@@ -1,3 +1,5 @@
+import { READ_WRITE_TITLE, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
+import { GuoyuReadWriteEditor } from './GuoyuReadWriteEditor'
 import { OriginalPromptOption } from './OriginalPromptOption'
 import { readingEvidenceExamples, readingEvidenceText } from '../lib/readingEvidenceExamples'
 import { reusableReadingWords } from '../lib/readingAnnotationReuse'
@@ -29,6 +31,7 @@ type Props = {
   teachingLanguage?: string
   framework?: string | null
   allowEvidence?: boolean
+  levelCode?: string | null
   onClose: () => void
   onDispatched: (questionId: string, warning?: string) => void
 }
@@ -82,7 +85,7 @@ const FOCUS = [
   ['evaluate', 'readingEvaluate'],
 ] as const
 
-export function ReadingModal({ open, sessionId, presenterToken, screenshotId, capture, annotation = 'none', framework, allowEvidence = false, teachingLanguage = 'zh-tw', onClose, onDispatched }: Props) {
+export function ReadingModal({ open, sessionId, presenterToken, screenshotId, capture, annotation = 'none', framework, levelCode, allowEvidence = false, teachingLanguage = 'zh-tw', onClose, onDispatched }: Props) {
   const t = usePresenterText()
   const [sourceText, setSourceText] = useState('')
   const [direction, setDirection] = useState('')
@@ -106,6 +109,8 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
   const [accent, setAccent] = useState<Accent>('standard_guoyu')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [readWrite, setReadWrite] = useState(false)
+  const stage = allowEvidence && framework === 'guoyu108' ? readWriteStage(levelCode) : 0
   const [error, setError] = useState('')
   const [passage, setPassage] = useState<ReadingPassage | null>(null)
 
@@ -136,7 +141,25 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
     setPassage(null)
   }, [open, framework, teachingLanguage])
 
+  useEffect(() => {
+    if (!open) setReadWrite(false)
+  }, [open])
+
   if (!open) return null
+
+  if (readWrite && capture && stage) return (
+    <div className="modal-backdrop">
+      <section className="modal reading-modal" role="dialog" aria-modal="true" aria-label={READ_WRITE_TITLE}>
+        <header className="reading-modal-head">
+          <h2>{READ_WRITE_TITLE}</h2>
+          <button type="button" className="icon-button" aria-label={t('close')} onClick={onClose}><X size={18} /></button>
+        </header>
+        <button type="button" onClick={() => setReadWrite(false)}>返回閱讀派題</button>
+        <GuoyuReadWriteEditor capture={capture} previewUrl={previewUrl} presenterToken={presenterToken}
+          sessionId={sessionId} stage={stage} onDispatched={onDispatched} />
+      </section>
+    </div>
+  )
 
   async function dispatch() {
     if (busy) return
@@ -298,6 +321,8 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
             <X size={18} />
           </button>
         </header>
+
+        {capture && stage > 0 && <button type="button" onClick={() => setReadWrite(true)}>{READ_WRITE_TITLE}</button>}
 
         {/* The capture and the teacher's own words are both here, always.
             Which one the passage is written from is a tick, not a fork in the

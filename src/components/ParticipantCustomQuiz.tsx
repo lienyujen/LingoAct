@@ -1,3 +1,6 @@
+import { GUOYU_WRITING_PROCESS } from '../../supabase/functions/_shared/guoyu-writing-process'
+import { READ_WRITE, readWriteQuoteCount, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
+import { readingEvidenceSentences } from '../../supabase/functions/_shared/reading-evidence'
 import { isWrittenAssessment } from '../../supabase/functions/_shared/written-assessment'
 import { useSecondsLeft } from '../lib/questionTiming'
 import { StrokePracticeLinks } from './StrokePracticeLinks'
@@ -21,6 +24,7 @@ export type QuizSubmission = Array<{ itemId: string; answerText?: string; answer
 type Props = {
   data: ParticipantQuizData
   busy: boolean
+  levelCode?: string | null
   assessmentDeadline?: number | null
   assessmentClosed?: boolean
   strokeCredentials?: StrokeCredentials
@@ -34,7 +38,7 @@ type Props = {
 // limit is actually enforced; this only decides what the button says.
 const COACH_ROUNDS = 3
 
-export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, onAskCoach, strokeCredentials, assessmentDeadline = null, assessmentClosed = false }: Props) {
+export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, onAskCoach, strokeCredentials, levelCode, assessmentDeadline = null, assessmentClosed = false }: Props) {
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
   const [choiceAnswers, setChoiceAnswers] = useState<Record<string, string>>({})
   // Seeded from the shuffled fragments the server sent, so an untouched item is
@@ -47,6 +51,15 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
   // 寫作教練: the article the fields add up to. Held apart from the answers
   // because it is not the answer to any one of them.
   const [composition, setComposition] = useState('')
+  const [quotes, setQuotes] = useState<number[]>([])
+  const readWrite = data.quiz.requested_type === READ_WRITE
+  const writingProcess = data.quiz.requested_type === GUOYU_WRITING_PROCESS
+  const coachedPiece = writingProcess && data.quiz.coaching === true
+  const revisePiece = readWrite || coachedPiece
+  const draftItem = revisePiece ? data.items[readWrite ? 1 : 0] : undefined
+  const quoteCount = readWriteQuoteCount(readWriteStage(levelCode))
+  const sentences = useMemo(() => readWrite ? readingEvidenceSentences(data.quiz.direction) : [], [readWrite, data.quiz.direction])
+  const firstDraft = draftItem ? data.coachTurns?.find((turn) => turn.item_id === draftItem.id && turn.round === 1)?.draft : undefined
   const writtenAssessment = isWrittenAssessment(data.quiz)
   const secondsLeft = useSecondsLeft(writtenAssessment ? assessmentDeadline : null)
   const acceptingAnswers = !writtenAssessment || (!assessmentClosed && secondsLeft !== 0)
@@ -54,7 +67,7 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
   const writing = data.quiz.graded === false && !pictureWriting && !data.quiz.interaction_mode
   const coaching = writing && data.quiz.coaching === true
   const usesAiGrading = pictureWriting ? data.quiz.graded : !writing && data.items.some((item) => !['multiple_choice', 'ordering', 'matching'].includes(item.type))
-  const composing = writing && data.items.length > 1
+  const composing = writing && (data.items.length > 1 || coachedPiece)
   // In field order, which is the order the article should run in.
   const paragraphs = data.items
     .map((item) => (textAnswers[item.id] || '').trim())
@@ -67,6 +80,7 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
     setOrderAnswers({})
     setPanelTexts({})
     setComposition('')
+    setQuotes([])
   }, [data.quiz.id])
 
   const complete = useMemo(() => data.items.every((item) => {
@@ -77,9 +91,9 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
       const chosen = matchAnswers[item.id] || []
       return item.pair_prompts.length > 0 && item.pair_prompts.every((_, index) => Boolean(chosen[index]))
     }
-    return Boolean(textAnswers[item.id]?.trim())
-  }) && (!composing || Boolean(composition.trim())),
-  [choiceAnswers, composing, composition, data.items, matchAnswers, orderAnswers, panelTexts, pictureWriting, textAnswers])
+    return Boolean(textAnswers[item.id]?.trim() || (item.id === draftItem?.id && firstDraft))
+  }) && (!composing || Boolean(composition.trim())) && (!readWrite || quotes.length === quoteCount) && (!revisePiece || Boolean(firstDraft)),
+  [choiceAnswers, composing, composition, data.items, draftItem, firstDraft, matchAnswers, orderAnswers, panelTexts, pictureWriting, quoteCount, quotes, readWrite, revisePiece, textAnswers])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -93,7 +107,8 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
       }
       // Positional: the nth value is the choice for the nth left-hand item.
       if (item.type === 'matching') return { itemId: item.id, answerValues: matchAnswers[item.id] || [] }
-      return { itemId: item.id, answerText: textAnswers[item.id].trim() }
+      return { itemId: item.id, answerText: textAnswers[item.id]?.trim() || firstDraft,
+        answerValues: readWrite && item.position === 1 ? quotes.map(String) : undefined }
     }), pictureWriting ? data.items.flatMap((item) => (orderAnswers[item.id] || item.options).map((panelId) => panelTexts[`${item.id}:${panelId}`]?.trim()).filter(Boolean)).join('\n') : composing ? composition.trim() : '')
   }
 
@@ -198,7 +213,8 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
   return (
     <section className="panel participant-question participant-custom-quiz">
       <h2>{data.quiz.title}</h2>
-      {(!data.quiz.interaction_mode || writtenAssessment) && <p className="muted">{writing
+      {writingProcess && <p className="quiz-written-back">{data.quiz.direction}</p>}
+      {!readWrite && !writingProcess && (!data.quiz.interaction_mode || writtenAssessment) && <p className="muted">{writing
         ? participantText(locale, coaching ? 'coachIntro' : 'writingHint')
         : usesAiGrading
           ? participantText(locale, 'quizHintAi')
@@ -216,6 +232,19 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
           return (
             <fieldset className="custom-quiz-item" key={item.id}>
               <legend>{!writtenAssessment && <span>{index + 1}</span>}{item.prompt_text}{!writing && data.quiz.graded && <small>{item.points} {participantText(locale, 'points')}</small>}</legend>
+              {readWrite && item.position === 1 && (
+                <fieldset className="quiz-choice-list">
+                  <legend>圈選 {quoteCount} 處原文，再說明理由</legend>
+                  {sentences.map((sentence, position) => (
+                    <label key={position} className={quotes.includes(position) ? 'selected' : ''}>
+                      <input type="checkbox" checked={quotes.includes(position)}
+                        disabled={busy || (!quotes.includes(position) && (quotes.length >= quoteCount || quotes.some((index) => sentences[index] === sentence)))}
+                        onChange={() => setQuotes((prior) => prior.includes(position) ? prior.filter((index) => index !== position) : [...prior, position])} />
+                      <span>{sentence}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               {item.type === 'multiple_choice' ? (
                 <div className="quiz-choice-list">
                   {item.options.map((option, optionIndex) => (
@@ -254,9 +283,9 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
               ) : item.type === 'fill_blank' ? (
                 <input value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={participantText(locale, 'quizFillPlaceholder')} />
               ) : (
-                <textarea maxLength={4000} value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={participantText(locale, 'quizShortPlaceholder')} />
+                <textarea maxLength={4000} value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={readWrite ? item.position === 1 ? '說明這些句子怎麼支持你的答案' : '先寫一版短文草稿' : coachedPiece ? '先寫初稿' : participantText(locale, 'quizShortPlaceholder')} />
               )}
-              {coaching && (
+              {coaching && (!readWrite || (item.position === 2 && quotes.length === quoteCount && textAnswers[data.items[0].id]?.trim())) && (
                 <WritingCoachPanel
                   draft={textAnswers[item.id] || ''}
                   locale={locale}
@@ -272,12 +301,12 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
             paragraphs is offered rather than done automatically — filling the
             box for them once they have started editing would throw away the
             joining work, which is the part being taught. */}
-        {composing && (
+        {composing && (!revisePiece || firstDraft) && (
           <fieldset className="custom-quiz-item writing-composition">
-            <legend><span>✓</span>{participantText(locale, 'composeHeading')}</legend>
-            <p className="muted">{participantText(locale, 'composeHint')}</p>
+            <legend><span>✓</span>{revisePiece ? '修訂稿' : participantText(locale, 'composeHeading')}</legend>
+            <p className="muted">{revisePiece ? '先讀教練回饋，再自行修訂。' : participantText(locale, 'composeHint')}</p>
             <textarea
-              maxLength={12000}
+              maxLength={coachedPiece ? 4000 : 12000}
               placeholder={participantText(locale, 'composePlaceholder')}
               rows={10}
               value={composition}
@@ -285,11 +314,11 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
             />
             <button
               className="compose-fill"
-              disabled={!paragraphs.length}
+              disabled={revisePiece ? Boolean(composition.trim()) : !paragraphs.length}
               type="button"
-              onClick={() => setComposition(paragraphs.join('\n\n'))}
+              onClick={() => setComposition(draftItem ? textAnswers[draftItem.id] || firstDraft || '' : paragraphs.join('\n\n'))}
             >
-              {participantText(locale, composition.trim() ? 'composeRefill' : 'composeFill')}
+              {revisePiece ? '帶入草稿開始修訂' : participantText(locale, composition.trim() ? 'composeRefill' : 'composeFill')}
             </button>
           </fieldset>
         )}

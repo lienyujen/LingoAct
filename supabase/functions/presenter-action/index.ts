@@ -1,3 +1,6 @@
+import { createGuoyuWritingProcess } from '../_shared/guoyu-writing-process-action.ts'
+import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
+import { guoyuReadWrite } from '../_shared/guoyu-read-write-actions.ts'
 import { MAX_RECORDING_SECONDS } from '../_shared/recording-limits.ts'
 import { asksForTranslation, splitWrittenAssessmentPrompt } from '../_shared/written-assessment.ts'
 import { readingVocabularyContext } from '../_shared/chinese-word-matching.ts'
@@ -380,6 +383,12 @@ Deno.serve(async (req) => {
     if (['teaching_samples', 'teaching_repeat', 'teaching_discuss', 'teaching_diagnose', 'teaching_pair'].includes(action)) {
       return await presenterTeachingCycle(supabase, sessionId, input)
     }
+    if (action === 'create_guoyu_writing_process') return await createGuoyuWritingProcess(supabase, sessionId, input)
+
+    if (['guoyu_read_write_transcribe', 'guoyu_read_write_generate', 'guoyu_read_write_dispatch'].includes(action)) {
+      return await guoyuReadWrite(supabase, sessionId, input)
+    }
+
     if (['interaction_generate', 'interaction_dispatch', 'interaction_key'].includes(action)) return await screenshotInteraction(supabase, sessionId, input)
 
     if (action === 'update_session') {
@@ -1352,7 +1361,7 @@ Deno.serve(async (req) => {
       if (!attempt) return jsonResponse({ message: '找不到這份作答。' }, 404)
 
       const [{ data: quiz }, { data: answers }, { data: items }] = await Promise.all([
-        supabase.from('quizzes').select('direction, graded').eq('id', attempt.quiz_id).maybeSingle(),
+        supabase.from('quizzes').select('direction, graded, requested_type').eq('id', attempt.quiz_id).maybeSingle(),
         supabase.from('quiz_item_answers').select('id, item_id, answer_text, feedback').eq('attempt_id', attemptId),
         supabase.from('quiz_items').select('id, prompt_text, position').eq('quiz_id', attempt.quiz_id).order('position'),
       ])
@@ -1361,7 +1370,9 @@ Deno.serve(async (req) => {
       const promptById = new Map((items || []).map((item) => [item.id, item.prompt_text as string]))
       const written = (answers || []).filter((answer) => (answer.answer_text || '').trim())
       if (!written.length) return jsonResponse({ message: '這位學員沒有寫任何內容。' }, 400)
-      const needsRevision = Boolean((attempt.composition || '').trim())
+      const writingProcess = quiz.requested_type === GUOYU_WRITING_PROCESS
+      const finalWriting = (attempt.composition || '').trim()
+      const needsRevision = !writingProcess && Boolean(finalWriting)
       const { data: reviewedAttempt } = await supabase.from('quiz_attempts')
         .select('revision').eq('id', attemptId).maybeSingle()
       const revisionDone = !needsRevision || Boolean(reviewedAttempt?.revision)
@@ -1379,10 +1390,10 @@ Deno.serve(async (req) => {
           fields: written.map((answer) => ({
             itemId: answer.item_id as string,
             prompt: promptById.get(answer.item_id as string) || '',
-            text: (answer.answer_text || '').slice(0, 4000),
+            text: ((writingProcess && finalWriting ? finalWriting : answer.answer_text) || '').slice(0, 4000),
           })),
           feedbackSettings: await classFeedbackSettings(supabase, sessionId),
-          composition: (attempt.composition || '').slice(0, 12000),
+          composition: writingProcess ? '' : finalWriting.slice(0, 12000),
           trackId: classRow?.teaching_language ?? null,
           framework: classRow?.level_framework ?? null,
           levelCode: classRow?.level_code ?? null,

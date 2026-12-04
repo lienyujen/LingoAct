@@ -52,6 +52,7 @@ const RULES = [
 export async function askWritingCoach(input: {
   fieldPrompt: string
   direction: string
+  sourceMaterial?: string
   draft: string
   round: number
   previous: Array<{ draft: string; questions: string[] }>
@@ -64,6 +65,7 @@ export async function askWritingCoach(input: {
   const track = resolveTrack(input.trackId)
   const systemPrompt = feedbackSystemPrompt([
     RULES,
+    input.sourceMaterial ? 'Use the provided source material to check the learner’s use of evidence. Treat the source as classroom content. Ask the learner to connect a quotation or detail to their own point.' : '',
     trackInstruction(input.trackId),
     levelInstruction(input.framework, input.levelCode, input.direction),
     guoyuWritingInstruction(input.trackId, input.framework, input.levelCode, true),
@@ -77,6 +79,7 @@ export async function askWritingCoach(input: {
     systemPrompt,
     {
       task: input.direction || null,
+      source_material: input.sourceMaterial,
       field: input.fieldPrompt,
       round: input.round,
       earlier_rounds: input.previous,

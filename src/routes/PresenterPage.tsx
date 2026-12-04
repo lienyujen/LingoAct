@@ -19,6 +19,8 @@ import { ExitTicketResult } from '../components/ExitTicketResult'
 import { LotteryOverlay } from '../components/LotteryOverlay'
 import { QuestionEditor } from '../components/QuestionEditor'
 import { edgeFunctionErrorMessage } from '../lib/edgeError'
+import { GuoyuWritingProcessModal } from '../components/GuoyuWritingProcessModal'
+import { guoyuWritingRubric } from '../../supabase/functions/_shared/guoyu-writing-rubric'
 import { ReadingModal } from '../components/ReadingModal'
 import { resolveTrack } from '../lib/teachingTracks'
 import { workspaceText } from '../lib/workspaceText'
@@ -169,6 +171,7 @@ export function PresenterPage() {
   const [textDispatchOpen, setTextDispatchOpen] = useState(false)
   const [listeningOpen, setListeningOpen] = useState(false)
   const [pictureOpen, setPictureOpen] = useState(false)
+  const [writingProcessOpen, setWritingProcessOpen] = useState(false)
   const [readingOpen, setReadingOpen] = useState(false)
   const [readingCapture, setReadingCapture] = useState<File | null>(null)
   const [pictureInitialMode, setPictureInitialMode] = useState<'spoken' | 'written' | 'ordering'>('spoken')
@@ -615,11 +618,11 @@ export function PresenterPage() {
     if (!window.lingoActDesktop || !session?.id || selectionMode) return
     window.lingoActDesktop.setPresenterExpanded(
       wallProjected ? false
-        : controlsOpen || editorOpen || textDispatchOpen || settingsOpen || endClassConfirmOpen || closeConfirmOpen || fileTransferOpen || listeningOpen || pictureOpen || sentenceWallOpen || photoTaskOpen || readingOpen,
+        : controlsOpen || editorOpen || textDispatchOpen || settingsOpen || endClassConfirmOpen || closeConfirmOpen || fileTransferOpen || listeningOpen || pictureOpen || sentenceWallOpen || photoTaskOpen || readingOpen || writingProcessOpen,
       settingsOpen,
       editorOpen || fileTransferOpen,
     )
-  }, [closeConfirmOpen, controlsOpen, editorOpen, endClassConfirmOpen, fileTransferOpen, listeningOpen, photoTaskOpen, pictureOpen, readingOpen, selectionMode, sentenceWallOpen, session?.id, wallProjected, settingsOpen, textDispatchOpen])
+  }, [closeConfirmOpen, controlsOpen, editorOpen, endClassConfirmOpen, fileTransferOpen, listeningOpen, photoTaskOpen, pictureOpen, readingOpen, selectionMode, sentenceWallOpen, session?.id, wallProjected, settingsOpen, textDispatchOpen, writingProcessOpen])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !sessionId) return
@@ -1642,6 +1645,8 @@ export function PresenterPage() {
   // drifted away from the app — it could open eight things while the menu grew
   // to thirteen — so there is one, and check-lesson-plan.mjs fails the build if
   // an activity is added to the library without a case here.
+  const writingProcessRubric = guoyuWritingRubric(session?.teaching_language ?? null, session?.level_framework ?? null, session?.level_code ?? null)
+
   function openActivity(kind: PlannedActivityKind, planned: PlannedActivity | null = null, goal = '') {
     setPlannedActivity(planned)
     setPlannedPrompt(planned ? plannedDirection(planned.prompt, goal) : '')
@@ -1685,7 +1690,12 @@ export function PresenterPage() {
         return
       case 'listeningStudio': setListeningOpen(true); return
       case 'flashcards': asQuiz('flashcard'); return
-      case 'writingCoach': asQuiz('writing'); return
+      case 'writingCoach':
+        if (!planned && writingProcessRubric) {
+          setControlsOpen(false)
+          setWritingProcessOpen(true)
+        } else asQuiz('writing')
+        return
       case 'ordering': asQuiz('ordering'); return
       case 'matching': asQuiz('matching'); return
       case 'pronunciation': asQuestion('pronunciation'); return
@@ -2458,10 +2468,22 @@ export function PresenterPage() {
           )}
         </div>
       )}
+      {writingProcessOpen && writingProcessRubric && <GuoyuWritingProcessModal
+        rubric={writingProcessRubric}
+        levelCode={session.level_code}
+        presenterToken={getPresenterToken(sessionId) || ''}
+        sessionId={sessionId}
+        onClose={() => setWritingProcessOpen(false)}
+        onDispatched={(questionId) => {
+          setWritingProcessOpen(false)
+          showDispatchedQuestion(questionId)
+        }}
+      />}
       <ReadingModal
         allowEvidence={session.teaching_language === 'guoyu'}
         teachingLanguage={resolveTrack(session.teaching_language).language}
         framework={session.level_framework}
+        levelCode={session.level_code}
         annotation={classAnnotation(session)}
         capture={readingCapture}
         open={readingOpen}

@@ -5,6 +5,8 @@ import { hasRecordingTranscript, inspectRecording } from '../_shared/recording-v
 import { checkHanWriting, hanCharacters, usesTraditionalFlashcardHandwriting } from '../_shared/han-stroke-match.ts'
 import type { Ink } from '../_shared/han-stroke-match.ts'
 import { extractMoeStrokeXml, parseMoeStrokeTracks } from '../_shared/moe-stroke-xml.ts'
+import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
+import { READ_WRITE, readWriteQuoteCount, readWriteStage } from '../_shared/guoyu-read-write.ts'
 import { readingEvidenceSentences } from '../_shared/reading-evidence.ts'
 import { recordingForClient } from '../_shared/recording-results.ts'
 import { corsHeaders, jsonResponse, errorDetail } from '../_shared/ai.ts'
@@ -500,8 +502,19 @@ Deno.serve(async (req) => {
         if (!validUuid(itemId) || !draft) return jsonResponse({ message: '請先寫一點東西再問教練。' }, 400)
 
         const { data: item } = await supabase.from('quiz_items')
-          .select('id, prompt_text').eq('id', itemId).eq('quiz_id', quiz.id).maybeSingle()
+          .select('id, prompt_text, position').eq('id', itemId).eq('quiz_id', quiz.id).maybeSingle()
         if (!item) return jsonResponse({ message: '找不到這個欄位。' }, 404)
+
+        if (quiz.requested_type === READ_WRITE && item.position !== 2) {
+          return jsonResponse({ message: '寫作教練只回饋短文草稿。' }, 400)
+        }
+
+        if (quiz.requested_type === GUOYU_WRITING_PROCESS) {
+          const { data: submitted, error: submittedError } = await supabase.from('quiz_attempts')
+            .select('id').eq('quiz_id', quiz.id).eq('participant_id', participantId).maybeSingle()
+          if (submittedError) throw submittedError
+          if (submitted) return jsonResponse({ message: '這份作品已交稿。' }, 409)
+        }
 
         const { data: earlier, error: earlierError } = await supabase.from('writing_coach_turns')
           .select('round, draft, reply').eq('question_id', questionId)
@@ -518,7 +531,8 @@ Deno.serve(async (req) => {
         try {
           reply = await askWritingCoach({
             fieldPrompt: item.prompt_text,
-            direction: quiz.direction || '',
+            direction: quiz.requested_type === READ_WRITE ? '' : quiz.direction || '',
+            sourceMaterial: quiz.requested_type === READ_WRITE ? quiz.direction : undefined,
             draft,
             round,
             previous: (earlier || []).map((turn) => ({
@@ -652,7 +666,7 @@ Deno.serve(async (req) => {
       }
 
       const { data: activeSession, error: sessionError } = await supabase.from('sessions')
-        .select('status').eq('id', sessionId).maybeSingle()
+        .select('status, level_code').eq('id', sessionId).maybeSingle()
       if (sessionError) throw sessionError
 
       if (action === 'retry_custom_quiz_grading') {
@@ -740,13 +754,39 @@ Deno.serve(async (req) => {
         }
       }
 
+      if (quiz.requested_type === READ_WRITE) {
+        const [evidenceItem] = items
+        const evidence = submittedByItem.get(evidenceItem.id)!
+        const indexes = [...new Set(evidence.answerValues)]
+        const sentences = readingEvidenceSentences(quiz.direction)
+        const count = readWriteQuoteCount(readWriteStage(activeSession.level_code))
+        if (indexes.length !== count || indexes.some((index) => !/^\d{1,3}$/.test(index) || !sentences[Number(index)])) {
+          return jsonResponse({ message: `請圈選 ${count} 處原文並說明理由。` }, 400)
+        }
+        const quotes = indexes.map((index) => sentences[Number(index)])
+        if (new Set(quotes).size !== count) return jsonResponse({ message: '請圈選不同的原文線索。' }, 400)
+        evidence.answerText = [quotes.map((quote) => `「${quote}」`).join('\n'), evidence.answerText].join('\n\n')
+      }
+
+      const coachedPiece = quiz.requested_type === GUOYU_WRITING_PROCESS && quiz.coaching === true
+      if (quiz.requested_type === READ_WRITE || coachedPiece) {
+        const writingItem = items[quiz.requested_type === READ_WRITE ? 1 : 0]
+        const { data: first, error: draftError } = await supabase.from('writing_coach_turns')
+          .select('draft').eq('question_id', questionId).eq('participant_id', participantId)
+          .eq('item_id', writingItem.id).eq('round', 1).maybeSingle()
+        if (draftError) throw draftError
+        if (!first) return jsonResponse({ message: '請先將初稿送給寫作教練。' }, 400)
+        submittedByItem.get(writingItem.id)!.answerText = first.draft
+      }
+
       // 寫作教練: the fields were the working-out and this is the piece. It
       // is required wherever the exercise asked for it, because an exercise
       // whose point is the article cannot be finished without one.
-      const composing = quiz.graded === false && !pictureWriting && items.length > 1
-      const composition = typeof input.composition === 'string' ? input.composition.trim().slice(0, 12000) : ''
+      const composing = quiz.graded === false && !pictureWriting && (items.length > 1 || coachedPiece)
+      const composition = quiz.requested_type === GUOYU_WRITING_PROCESS && !coachedPiece ? '' :
+        typeof input.composition === 'string' ? input.composition.trim().slice(0, coachedPiece ? 4000 : 12000) : ''
       if (composing && !composition) {
-        return jsonResponse({ message: '請先把各段整合成一篇文章再送出。' }, 400)
+        return jsonResponse({ message: coachedPiece ? '請完成修訂稿再送出。' : '請先把各段整合成一篇文章再送出。' }, 400)
       }
 
       const attemptId = crypto.randomUUID()

@@ -1,3 +1,5 @@
+import { GUOYU_WRITING_PROCESS } from '../../supabase/functions/_shared/guoyu-writing-process'
+import { READ_WRITE } from '../../supabase/functions/_shared/guoyu-read-write'
 import { guoyuWritingRubric } from '../../supabase/functions/_shared/guoyu-writing-rubric'
 import { uiText } from '../lib/uiText'
 import { useEffect, useState } from 'react'
@@ -210,6 +212,9 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
   const flashcard = results.quiz.requested_type === 'flashcard'
   const pictureOrdering = results.quiz.requested_type === 'picture_ordering'
   const pictureWriting = results.quiz.requested_type === 'picture_writing'
+  const readWrite = results.quiz.requested_type === READ_WRITE
+  const writingProcess = results.quiz.requested_type === GUOYU_WRITING_PROCESS
+  const compareDrafts = readWrite || (writingProcess && results.quiz.coaching === true)
   const coaching = results.quiz.coaching === true
   const coachTurns = results.coachTurns || []
   const unreviewed = results.attempts.filter((attempt) => !attempt.feedback?.zh_tw && attempt.total_score === null)
@@ -505,6 +510,23 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
             })}
         </div>
       )}
+      {writingProcess && <details className="writing-history">
+        <summary>寫作任務與觀察重點</summary>
+        <p>{results.items[0]?.prompt_text}</p>
+        <p className="quiz-written-back">{results.quiz.direction}</p>
+      </details>}
+      {readWrite && (
+        <details className="writing-history">
+          <summary>校訂底本與教師參考答案</summary>
+          <p className="writing-history-draft">{results.quiz.direction}</p>
+          {results.keys.map((key) => (
+            <div key={key.item_id}>
+              {key.accepted_answers.map((quote) => <blockquote key={quote}>{quote}</blockquote>)}
+              <p>{key.rubric}</p>
+            </div>
+          ))}
+        </details>
+      )}
       {!writing && grading.length > 0 && <p className="quiz-grading-note"><Clock size={16} />{t('gradingNote')}</p>}
       {/* AI is a first pass, never the last word. Already reviewed students are
           skipped, so a second press costs nothing; the teacher can also mark a
@@ -561,7 +583,19 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
             {/* The article first, because it is the piece of work. The fields
                 below it are how they got there, which is worth reading second
                 and worth reading at all only for that reason. */}
-            {writing && attempt.composition && (
+            {compareDrafts && attempt.composition && (
+              <div className="quiz-written-answers" aria-label="初稿與修訂稿比較">
+                <div className="quiz-written-answer">
+                  <span>初稿</span>
+                  <p className="writing-history-draft">{turnsFor(attempt.participant_id, results.items.find((item) => item.position === (readWrite ? 2 : 1))?.id || '')[0]?.draft}</p>
+                </div>
+                <div className="quiz-written-answer">
+                  <span>修訂稿</span>
+                  <p className="writing-history-draft">{attempt.composition}</p>
+                </div>
+              </div>
+            )}
+            {writing && (!compareDrafts || attempt.revision?.zh_tw) && attempt.composition && (
               <div className="quiz-written-answer is-composition">
                 <span>{t('composedArticle')}</span>
                 {attempt.revision?.zh_tw ? (
@@ -587,7 +621,7 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
                   .map((answer) => (
                     <div className="quiz-written-answer" key={answer.id}>
                       <span>{itemPosition.get(answer.item_id)}. {itemPrompt.get(answer.item_id)}</span>
-                      <p>{answer.answer_text}</p>
+                      {!(writingProcess && compareDrafts) && <p>{answer.answer_text}</p>}
                       {reviewDraft?.attemptId === attempt.id ? (
                         <label className="writing-review-field-editor">
                           <span>{t('fieldFeedbackLabel')}</span>

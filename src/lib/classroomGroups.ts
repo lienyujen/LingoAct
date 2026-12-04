@@ -33,9 +33,14 @@ const playfulNames = [
   ['🥟', '水餃浮起來'], ['🦉', '貓頭鷹早起'], ['🚀', '火箭去買菜'], ['🐈', '橘貓巡邏隊'],
 ]
 
-export function playfulGroupName(used: string[]) {
-  const available = playfulNames.filter(([, name]) => !used.includes(name))
-  const [icon, base] = (available.length ? available : playfulNames)[Math.floor(Math.random() * (available.length || playfulNames.length))]
+const englishNames = ['Lightning Sloths', 'Eight-Armed Octopuses', 'Watermelon Team', 'Daring Ducks', 'Hugging Dinosaurs', 'Pencil-Seeking Aliens', 'Clever Foxes', 'Polar Penguins', 'Noodle Crew', 'Turbo Turtles', 'Boba Team', 'Ticklish Cacti', 'Dancing Crabs', 'Playful Otters', 'Mushroom Meeting', 'Busy Bees', 'Dumpling Team', 'Early Owls', 'Shopping Rockets', 'Orange Cat Patrol']
+const simplifiedNames = ['慢吞吞闪电队', '章鱼八只手', '西瓜有籽队', '鸭力山大', '暴龙抱抱队', '外星人来借笔', '狐狸没在狐闹', '企鹅不怕冷', '泡面三分钟', '乌龟超车队', '珍珠加到满', '仙人掌怕痒', '螃蟹直直走', '水獭摸鱼队', '蘑菇开会中', '蜜蜂忙到飞', '水饺浮起来', '猫头鹰早起', '火箭去买菜', '橘猫巡逻队']
+
+export function playfulGroupName(used: string[], locale = 'zh-TW') {
+  const names = locale === 'en' ? englishNames : locale === 'zh-CN' ? simplifiedNames : null
+  const catalogue = names ? playfulNames.map(([icon], index) => [icon, names[index]]) : playfulNames
+  const available = catalogue.filter(([, name]) => !used.includes(name))
+  const [icon, base] = (available.length ? available : catalogue)[Math.floor(Math.random() * (available.length || catalogue.length))]
   let name = base
   for (let number = 2; used.includes(name); number++) name = `${base} ${number}`
   return { name, icon }

@@ -59,7 +59,7 @@ export function ManualClassroomGroups({ sessionId, participants, onlineIds, stat
       if (hasLegacy) current = (await change('import', { legacy })).groups
       const used = current.map(group => group.name)
       const generated = Array.from({ length: Math.max(0, Number(count) - current.length) }, () => {
-        const group = playfulGroupName(used)
+        const group = playfulGroupName(used, locale)
         used.push(group.name)
         return group
       })
@@ -100,7 +100,7 @@ export function ManualClassroomGroups({ sessionId, participants, onlineIds, stat
         )}
       </div>
       {state?.round
-        ? <p className="muted">學員自選中{state.allowCustom ? groupText(locale, " · 可自訂組名") : ''}</p>
+        ? <p className="muted">{groupText(locale, "學員自選中")}{state.allowCustom ? groupText(locale, " · 可自訂組名") : ''}</p>
         : <label className="group-dispatch-option"><input type="checkbox" checked={allowCustom} onChange={event => setAllowCustom(event.target.checked)} /><span>{groupText(locale, "允許學員自訂組名")}</span></label>}
       {hasLegacy && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(() => change('import', { legacy }))}>{groupText(locale, "匯入此裝置的舊組別")}</button>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -121,7 +121,7 @@ export function ManualClassroomGroups({ sessionId, participants, onlineIds, stat
             )}
             <small>{groupText(locale, "（{n} 人）", { n: participants.filter(member => state?.members[member.id] === group.id).length })}</small>
             <button type="button" className="icon-button ghost-button" title={groupText(locale, "換個組名")} aria-label={groupText(locale, "重新產生 {name} 的組名", { name: group.name })} disabled={busy}
-              onClick={() => void run(() => change('rename', { id: group.id, ...playfulGroupName(groups.map(item => item.name)) }))}><Dices size={15} /></button>
+              onClick={() => void run(() => change('rename', { id: group.id, ...playfulGroupName(groups.map(item => item.name), locale) }))}><Dices size={15} /></button>
             <button type="button" className="icon-button ghost-button" title={groupText(locale, "移除組別")} aria-label={groupText(locale, "移除 {name}", { name: group.name })} disabled={busy}
               onClick={() => void run(() => change('remove', { id: group.id }))}><X size={15} /></button>
           </li>

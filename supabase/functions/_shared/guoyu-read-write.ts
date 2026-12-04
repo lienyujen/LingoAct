@@ -25,6 +25,17 @@ export function readWriteParagraphs(source: string) {
   return source.trim().split(/\r?\n/u).map(paragraph => paragraph.trim()).filter(Boolean)
 }
 
+export const READ_WRITE_MAX_OPTIONS = 150
+
+export function readWriteRangeOptions(source: string, paragraphs: number[]) {
+  return [...new Set([...paragraphs].sort((a, b) => a - b)
+    .flatMap((paragraph) => readWriteOptions(source, paragraph)))]
+}
+
+export function readWriteRangeLabel(paragraphs: number[]) {
+  return `第 ${[...paragraphs].sort((a, b) => a - b).map((index) => index + 1).join('、')} 段`
+}
+
 export function readWriteOptions(source: string, paragraph: number) {
   const text = readWriteParagraphs(source)[paragraph]
   if (!text || /^(?:[「【［]?\s*(?:學習叮嚀|引導問題|問題討論|想一想|閱讀提問|延伸思考))/u.test(text)) return []
@@ -35,5 +46,7 @@ export function readWriteOptions(source: string, paragraph: number) {
 
 /** Existing activities used the class stage. New activities freeze their count. */
 export function readWriteStoredCount(item: { options: string[]; pair_prompts: string[] } | undefined, stage: number) {
-  return item?.options.length ? (item.pair_prompts?.[0] === '2' ? 2 : 1) : readWriteQuoteCount(stage)
+  if (!item?.options.length) return readWriteQuoteCount(stage)
+  const count = Number(item.pair_prompts?.[0])
+  return Number.isInteger(count) && count > 0 && count <= item.options.length ? count : 1
 }

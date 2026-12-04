@@ -186,6 +186,8 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
           return (
             <article className="quiz-graded-item" key={item.id}>
               <div><strong>{index + 1}. {adaptedPrompt || item.prompt_text}</strong></div>
+              {readWrite && item.position === 1 && Boolean(response?.answer_values?.length) &&
+                <ul>{response?.answer_values?.map((quote) => <li key={quote}>{quote}</li>)}</ul>}
               <p className="quiz-written-back">{response?.answer_text}</p>
               {data.quiz.interaction_mode && <InteractionReadout item={item} values={response?.answer_values || []} />}
               {/* Written back to them, not only to the teacher's panel: notes

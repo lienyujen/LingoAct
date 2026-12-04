@@ -621,6 +621,8 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
                   .map((answer) => (
                     <div className="quiz-written-answer" key={answer.id}>
                       <span>{itemPosition.get(answer.item_id)}. {itemPrompt.get(answer.item_id)}</span>
+                      {readWrite && itemPosition.get(answer.item_id) === 1 && Boolean(answer.answer_values?.length) &&
+                        <ul>{answer.answer_values?.map((quote) => <li key={quote}>{quote}</li>)}</ul>}
                       {!(writingProcess && compareDrafts) && <p>{answer.answer_text}</p>}
                       {reviewDraft?.attemptId === attempt.id ? (
                         <label className="writing-review-field-editor">

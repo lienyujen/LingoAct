@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { READ_WRITE_TITLE, readWriteOptions, readWriteParagraphs, readWriteTargets } from '../../supabase/functions/_shared/guoyu-read-write'
+import { READ_WRITE_MAX_OPTIONS, READ_WRITE_TITLE, readWriteOptions, readWriteParagraphs, readWriteRangeLabel, readWriteRangeOptions, readWriteTargets } from '../../supabase/functions/_shared/guoyu-read-write'
 import { edgeFunctionErrorMessage } from '../lib/edgeError'
 import { requireSupabase } from '../lib/supabase'
 
@@ -28,10 +28,30 @@ export function GuoyuReadWriteEditor({ capture, previewUrl, presenterToken, sess
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [paragraph, setParagraph] = useState(0)
+  const [selectedParagraphs, setSelectedParagraphs] = useState([0])
+  const [count, setCount] = useState(1)
   const paragraphs = readWriteParagraphs(source)
-  const sentences = readWriteOptions(source, paragraph)
-  const count = task?.evidence.length ?? 0
+  const sentences = readWriteRangeOptions(source, selectedParagraphs)
+  const validRange = sentences.length >= count && sentences.length <= READ_WRITE_MAX_OPTIONS
+
+  function toggleParagraph(index: number) {
+    const next = selectedParagraphs.includes(index)
+      ? selectedParagraphs.filter((paragraph) => paragraph !== index)
+      : [...selectedParagraphs, index]
+    setSelectedParagraphs(next)
+    setCount(Math.min(count, Math.max(1, readWriteRangeOptions(source, next).length)))
+    setTask(null)
+    setConfirmed(false)
+  }
+
+  function updateSource(next: string) {
+    const first = readWriteParagraphs(next).findIndex((_, index) => readWriteOptions(next, index).length > 0)
+    setSource(next)
+    setSelectedParagraphs(first >= 0 ? [first] : [])
+    setCount(1)
+    setTask(null)
+    setConfirmed(false)
+  }
 
   async function request(action: string) {
     setBusy(true)
@@ -39,18 +59,13 @@ export function GuoyuReadWriteEditor({ capture, previewUrl, presenterToken, sess
     try {
       const { data, error: failure } = await requireSupabase().functions.invoke('presenter-action', {
         body: {
-          sessionId, presenterToken, action, source, paragraph, ...task, confirmed,
+          sessionId, presenterToken, action, source, paragraphs: selectedParagraphs, quoteCount: count, ...task, confirmed,
           ...(action === 'guoyu_read_write_transcribe' ? { image: await imageData(capture) } : {}),
         },
       })
       if (failure) throw new Error(await edgeFunctionErrorMessage(failure, '讀寫任務處理失敗。'))
       if (data.questionId) onDispatched(data.questionId)
-      if (data.source) {
-        setSource(data.source)
-        setParagraph(0)
-        setTask(null)
-        setConfirmed(false)
-      }
+      if (data.source) updateSource(data.source)
       if (data.task) {
         setTask(data.task)
         setConfirmed(false)
@@ -75,35 +90,36 @@ export function GuoyuReadWriteEditor({ capture, previewUrl, presenterToken, sess
       <button type="button" onClick={() => void request('guoyu_read_write_transcribe')}>分析截圖</button>
       <label>
         核對完整正文（每段一行，刪除提示與提問）
-        <textarea rows={8} maxLength={10000} value={source} onChange={(event) => {
-          setSource(event.target.value)
-          setParagraph(0)
-          setTask(null)
-          setConfirmed(false)
-        }} />
+        <textarea rows={8} maxLength={10000} value={source} onChange={(event) => updateSource(event.target.value)} />
       </label>
-      <label>題目指定段落
-        <select value={paragraph} onChange={event => {
-          setParagraph(Number(event.target.value))
+      {paragraphs.length > 0 && (
+        <fieldset className="quiz-choice-list quiz-evidence-list">
+          <legend>圈選範圍（可選多段）</legend>
+          {paragraphs.map((text, index) => (
+            <label key={index} className={selectedParagraphs.includes(index) ? 'selected' : ''}>
+              <input type="checkbox" checked={selectedParagraphs.includes(index)} onChange={() => toggleParagraph(index)}
+                disabled={!selectedParagraphs.includes(index) && !readWriteOptions(source, index).length} />
+              <span>第 {index + 1} 段　{text}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {sentences.length > READ_WRITE_MAX_OPTIONS && <p className="error">圈選範圍最多 {READ_WRITE_MAX_OPTIONS} 句，請縮小範圍。</p>}
+      {sentences.length > 0 && <label>應選佐證句數
+        <select value={count} onChange={event => {
+          setCount(Number(event.target.value))
           setTask(null)
           setConfirmed(false)
         }}>
-          {paragraphs.map((text, index) => <option key={index} value={index}>第 {index + 1} 段｜{text.slice(0, 28)}</option>)}
+          {Array.from({ length: Math.min(sentences.length, READ_WRITE_MAX_OPTIONS) }, (_, index) => (
+            <option key={index} value={index + 1}>{index + 1} 句</option>
+          ))}
         </select>
-      </label>
-      <button type="button" disabled={!sentences.length} onClick={() => void request('guoyu_read_write_generate')}>確認底本並產生題組</button>
+      </label>}
+      <button type="button" disabled={!validRange} onClick={() => void request('guoyu_read_write_generate')}>確認底本並產生題組</button>
       {task && <>
         <label>閱讀題<textarea maxLength={500} value={task.reading} onChange={(event) => editTask({ ...task, reading: event.target.value })} /></label>
         <label>短文任務<textarea maxLength={1000} value={task.writing} onChange={(event) => editTask({ ...task, writing: event.target.value })} /></label>
-        <label>應選佐證句數
-          <select value={count} onChange={event => editTask({
-            ...task, evidence: Number(event.target.value) === 1 ? task.evidence.slice(0, 1)
-              : [task.evidence[0], sentences.find(sentence => sentence !== task.evidence[0]) || ''],
-          })}>
-            <option value={1}>1 句</option>
-            {sentences.length >= 2 && <option value={2}>2 句</option>}
-          </select>
-        </label>
         {Array.from({ length: count }, (_, index) => (
           <label key={index}>
             參考原文 {index + 1}
@@ -119,8 +135,8 @@ export function GuoyuReadWriteEditor({ capture, previewUrl, presenterToken, sess
           <h3>學生畫面預覽</h3>
           <h4>完整正文</h4>
           <p style={{ whiteSpace: 'pre-wrap' }}>{source.trim()}</p>
-          <h4>閱讀題｜第 {paragraph + 1} 段</h4>
-          <p>【第 {paragraph + 1} 段】{task.reading.replace(/請請/gu, '請')}</p>
+          <h4>閱讀題｜{readWriteRangeLabel(selectedParagraphs)}</h4>
+          <p>【{readWriteRangeLabel(selectedParagraphs)}】{task.reading.replace(/請請/gu, '請')}</p>
           <p>圈選 {count} 處原文，再說明理由</p>
           <ul>{sentences.map(sentence => <li key={sentence}>{sentence}</li>)}</ul>
           <h4>短文任務</h4>

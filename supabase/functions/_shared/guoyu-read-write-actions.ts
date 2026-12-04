@@ -87,7 +87,7 @@ export async function guoyuReadWrite(db: Db, sessionId: string, input: Record<st
     })).error)
     check((await db.from('quiz_items').insert([
       { id: evidenceId, quiz_id: quizId, position: 1, type: 'short_answer', prompt_text: `【第 ${paragraph + 1} 段】${reading.replace(/請請/gu, '請')}`, options: sentences, pair_prompts: [String(evidence.length)], points: 50 },
-      { id: crypto.randomUUID(), quiz_id: quizId, position: 2, type: 'short_answer', prompt_text: writing, options: [], points: 50 },
+      { id: crypto.randomUUID(), quiz_id: quizId, position: 2, type: 'short_answer', prompt_text: writing, options: [], pair_prompts: [], points: 50 },
     ])).error)
     check((await db.from('quiz_item_keys').insert({ item_id: evidenceId, accepted_answers: evidence, rubric: guide })).error)
     check((await db.rpc('publish_teaching_question', { target_session: sessionId, target_question: id, expected_current: session.current_question_id })).error)

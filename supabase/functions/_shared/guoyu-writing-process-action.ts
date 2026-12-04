@@ -53,7 +53,7 @@ export async function createGuoyuWritingProcess(db: Db, sessionId: string, input
     })).error)
     check((await db.from('quiz_items').insert({
       id: crypto.randomUUID(), quiz_id: quizId, position: 1, type: 'short_answer', prompt_text: task, points: 100,
-      ...(modern ? { pair_prompts: [`paragraphs:${paragraphCount}`] } : {}),
+      pair_prompts: modern ? [`paragraphs:${paragraphCount}`] : [],
     })).error)
     check((await db.rpc('publish_teaching_question', {
       target_session: sessionId, target_question: id, expected_current: session.current_question_id,

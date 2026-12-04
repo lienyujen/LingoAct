@@ -19,3 +19,21 @@ export const readWriteTargets = [
 export function readWriteQuoteCount(stage: number) {
   return stage >= 3 ? 2 : 1
 }
+
+/** The teacher verifies the transcript with one paragraph per line. */
+export function readWriteParagraphs(source: string) {
+  return source.trim().split(/\r?\n/u).map(paragraph => paragraph.trim()).filter(Boolean)
+}
+
+export function readWriteOptions(source: string, paragraph: number) {
+  const text = readWriteParagraphs(source)[paragraph]
+  if (!text || /^(?:[「【［]?\s*(?:學習叮嚀|引導問題|問題討論|想一想|閱讀提問|延伸思考))/u.test(text)) return []
+  return [...new Set([...text.matchAll(/[^。！？!?]+[。！？!?]+[」』”’]*/gu)]
+    .map(match => match[0].trim())
+    .filter(sentence => !/[？?]/u.test(sentence) && (sentence.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 4))]
+}
+
+/** Existing activities used the class stage. New activities freeze their count. */
+export function readWriteStoredCount(item: { options: string[]; pair_prompts: string[] } | undefined, stage: number) {
+  return item?.options.length ? (item.pair_prompts?.[0] === '2' ? 2 : 1) : readWriteQuoteCount(stage)
+}

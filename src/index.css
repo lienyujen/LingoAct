@@ -9488,3 +9488,41 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
+
+.guoyu-writing-backdrop {
+  overflow: hidden;
+  padding: clamp(8px, 3vh, 24px);
+}
+
+.guoyu-writing-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 100%;
+  min-height: 0;
+}
+
+.guoyu-writing-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.guoyu-writing-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guoyu-writing-paragraphs {
+  display: grid;
+  gap: 8px;
+}
+
+.guoyu-writing-paragraphs > button {
+  justify-self: start;
+}
+
+.guoyu-writing-prompt {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

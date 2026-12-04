@@ -2476,7 +2476,6 @@ export function PresenterPage() {
       )}
       {writingProcessOpen && writingProcessRubric && <GuoyuWritingProcessModal
         rubric={writingProcessRubric}
-        levelCode={session.level_code}
         presenterToken={getPresenterToken(sessionId) || ''}
         sessionId={sessionId}
         onClose={() => setWritingProcessOpen(false)}

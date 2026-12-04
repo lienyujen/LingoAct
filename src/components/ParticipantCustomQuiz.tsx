@@ -1,5 +1,6 @@
-import { GUOYU_WRITING_PROCESS } from '../../supabase/functions/_shared/guoyu-writing-process'
-import { READ_WRITE, readWriteQuoteCount, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
+import { GuoyuWritingParagraphs } from './GuoyuWritingParagraphs'
+import { GUOYU_WRITING_PROCESS, writingParagraphCount } from '../../supabase/functions/_shared/guoyu-writing-process'
+import { READ_WRITE, readWriteStoredCount, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
 import { readingEvidenceSentences } from '../../supabase/functions/_shared/reading-evidence'
 import { isWrittenAssessment } from '../../supabase/functions/_shared/written-assessment'
 import { useSecondsLeft } from '../lib/questionTiming'
@@ -55,11 +56,14 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
   const [quotes, setQuotes] = useState<number[]>([])
   const readWrite = data.quiz.requested_type === READ_WRITE
   const writingProcess = data.quiz.requested_type === GUOYU_WRITING_PROCESS
+  const initialParagraphs = writingProcess ? writingParagraphCount(data.items[0]?.pair_prompts) : null
+  const savedParagraphDraft = initialParagraphs ? data.coachTurns?.at(-1)?.draft || '' : ''
+  const paragraphDraft = initialParagraphs ? textAnswers[data.items[0].id] ?? savedParagraphDraft : ''
   const coachedPiece = writingProcess && data.quiz.coaching === true
   const revisePiece = readWrite || coachedPiece
   const draftItem = revisePiece ? data.items[readWrite ? 1 : 0] : undefined
-  const quoteCount = readWriteQuoteCount(readWriteStage(levelCode))
-  const sentences = useMemo(() => readWrite ? readingEvidenceSentences(data.quiz.direction) : [], [readWrite, data.quiz.direction])
+  const quoteCount = readWrite ? readWriteStoredCount(data.items[0], readWriteStage(levelCode)) : 0
+  const sentences = useMemo(() => readWrite ? (data.items[0]?.options.length ? data.items[0].options : readingEvidenceSentences(data.quiz.direction)) : [], [readWrite, data.items, data.quiz.direction])
   const firstDraft = draftItem ? data.coachTurns?.find((turn) => turn.item_id === draftItem.id && turn.round === 1)?.draft : undefined
   const currentDraft = draftItem ? textAnswers[draftItem.id]?.trim() || firstDraft || '' : ''
   const writtenAssessment = isWrittenAssessment(data.quiz)
@@ -69,7 +73,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
   const writing = data.quiz.graded === false && !pictureWriting && !data.quiz.interaction_mode
   const coaching = writing && data.quiz.coaching === true
   const usesAiGrading = pictureWriting ? data.quiz.graded : !writing && data.items.some((item) => !['multiple_choice', 'ordering', 'matching'].includes(item.type))
-  const composing = writing && (data.items.length > 1 || coachedPiece)
+  const composing = !initialParagraphs && writing && (data.items.length > 1 || coachedPiece)
   // In field order, which is the order the article should run in.
   const paragraphs = data.items
     .map((item) => (textAnswers[item.id] || '').trim())
@@ -93,9 +97,10 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
       const chosen = matchAnswers[item.id] || []
       return item.pair_prompts.length > 0 && item.pair_prompts.every((_, index) => Boolean(chosen[index]))
     }
+    if (initialParagraphs) return Boolean(paragraphDraft.trim())
     return Boolean(textAnswers[item.id]?.trim() || (item.id === draftItem?.id && firstDraft))
   }) && (!composing || Boolean(composition.trim() || currentDraft)) && (!readWrite || quotes.length === quoteCount),
-  [choiceAnswers, composing, composition, currentDraft, data.items, draftItem, firstDraft, matchAnswers, orderAnswers, panelTexts, pictureWriting, quoteCount, quotes, readWrite, textAnswers])
+  [choiceAnswers, composing, composition, currentDraft, data.items, draftItem, firstDraft, matchAnswers, orderAnswers, panelTexts, paragraphDraft, initialParagraphs, pictureWriting, quoteCount, quotes, readWrite, textAnswers])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -109,7 +114,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
       }
       // Positional: the nth value is the choice for the nth left-hand item.
       if (item.type === 'matching') return { itemId: item.id, answerValues: matchAnswers[item.id] || [] }
-      return { itemId: item.id, answerText: textAnswers[item.id]?.trim() || firstDraft,
+      return { itemId: item.id, answerText: initialParagraphs ? paragraphDraft.trim() : textAnswers[item.id]?.trim() || firstDraft,
         answerValues: readWrite && item.position === 1 ? quotes.slice().sort((left, right) => left - right).map(String) : undefined }
     }), pictureWriting ? data.items.flatMap((item) => (orderAnswers[item.id] || item.options).map((panelId) => panelTexts[`${item.id}:${panelId}`]?.trim()).filter(Boolean)).join('\n') : composing ? composition.trim() || currentDraft : '')
   }
@@ -215,7 +220,8 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
   return (
     <section className={`panel participant-question participant-custom-quiz${readWrite || writingProcess ? ' guoyu-writing-quiz' : ''}`}>
       <h2>{data.quiz.title}</h2>
-      {writingProcess && <p className="quiz-written-back">{data.quiz.direction}</p>}
+      {writingProcess && data.quiz.direction && <p className="quiz-written-back">{data.quiz.direction}</p>}
+      {readWrite && <section aria-label="完整正文"><h3>完整正文</h3><p style={{ whiteSpace: 'pre-wrap' }}>{data.quiz.direction}</p></section>}
       {!readWrite && !writingProcess && (!data.quiz.interaction_mode || writtenAssessment) && <p className="muted">{writing
         ? participantText(locale, coaching ? 'coachIntro' : 'writingHint')
         : usesAiGrading
@@ -233,7 +239,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
           const options = item.options
           return (
             <fieldset className="custom-quiz-item" key={item.id}>
-              <legend>{!writtenAssessment && <span>{index + 1}</span>}{adaptedPrompt || item.prompt_text}{!writing && data.quiz.graded && <small>{item.points} {participantText(locale, 'points')}</small>}</legend>
+              <legend className={initialParagraphs ? "guoyu-writing-prompt" : undefined}>{!writtenAssessment && !initialParagraphs && <span>{index + 1}</span>}{adaptedPrompt || item.prompt_text}{!writing && data.quiz.graded && <small>{item.points} {participantText(locale, 'points')}</small>}</legend>
               {readWrite && item.position === 1 && (
                 <fieldset className="quiz-choice-list quiz-evidence-list">
                   <legend>圈選 {quoteCount} 處原文，再說明理由</legend>
@@ -247,7 +253,10 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
                   ))}
                 </fieldset>
               )}
-              {item.type === 'multiple_choice' ? (
+              {initialParagraphs ? (
+                <GuoyuWritingParagraphs count={initialParagraphs} draft={paragraphDraft} disabled={busy || !acceptingAnswers}
+                  onChange={draft => setTextAnswers(current => ({ ...current, [item.id]: draft }))} />
+              ) : item.type === 'multiple_choice' ? (
                 <div className="quiz-choice-list">
                   {item.options.map((option, optionIndex) => (
                     <label className={choiceAnswers[item.id] === option ? 'selected' : ''} key={option}>
@@ -289,11 +298,11 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
               )}
               {coaching && (!readWrite || (item.position === 2 && quotes.length === quoteCount && textAnswers[data.items[0].id]?.trim())) && (
                 <WritingCoachPanel
-                  draft={textAnswers[item.id] || ''}
+                  draft={initialParagraphs ? paragraphDraft : textAnswers[item.id] || ''}
                   locale={locale}
                   maxRounds={COACH_ROUNDS}
                   turns={(data.coachTurns || []).filter((turn) => turn.item_id === item.id)}
-                  onAsk={() => onAskCoach(item.id, (textAnswers[item.id] || '').trim())}
+                  onAsk={() => onAskCoach(item.id, (initialParagraphs ? paragraphDraft : textAnswers[item.id] || '').trim())}
                 />
               )}
             </fieldset>

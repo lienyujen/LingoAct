@@ -6,7 +6,7 @@ import { checkHanWriting, hanCharacters, usesTraditionalFlashcardHandwriting } f
 import type { Ink } from '../_shared/han-stroke-match.ts'
 import { extractMoeStrokeXml, parseMoeStrokeTracks } from '../_shared/moe-stroke-xml.ts'
 import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
-import { READ_WRITE, readWriteQuoteCount, readWriteStage } from '../_shared/guoyu-read-write.ts'
+import { READ_WRITE, readWriteStoredCount, readWriteStage } from '../_shared/guoyu-read-write.ts'
 import { readingEvidenceSentences } from '../_shared/reading-evidence.ts'
 import { recordingForClient } from '../_shared/recording-results.ts'
 import { corsHeaders, jsonResponse, errorDetail } from '../_shared/ai.ts'
@@ -770,8 +770,8 @@ Deno.serve(async (req) => {
         const [evidenceItem] = items
         const evidence = submittedByItem.get(evidenceItem.id)!
         const indexes = [...new Set(evidence.answerValues)]
-        const sentences = readingEvidenceSentences(quiz.direction)
-        const count = readWriteQuoteCount(readWriteStage(activeSession.level_code))
+        const sentences = evidenceItem.options.length ? evidenceItem.options : readingEvidenceSentences(quiz.direction)
+        const count = readWriteStoredCount(evidenceItem, readWriteStage(activeSession.level_code))
         if (indexes.length !== count || indexes.some((index) => !/^\d{1,3}$/.test(index) || !sentences[Number(index)])) {
           return jsonResponse({ message: `請圈選 ${count} 處原文並說明理由。` }, 400)
         }

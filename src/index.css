@@ -2724,6 +2724,47 @@ h2 {
   min-width: 0;
 }
 
+.guoyu-writing-quiz {
+  text-align: left;
+}
+
+.guoyu-writing-quiz .custom-quiz-item {
+  display: grid;
+  gap: 12px;
+  text-align: left;
+}
+
+.quiz-evidence-list {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.quiz-evidence-list > label {
+  align-items: start;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  display: grid;
+  text-align: left;
+}
+
+.quiz-evidence-list input[type='checkbox'] {
+  accent-color: var(--primary);
+  width: 1.125rem;
+  height: 1.125rem;
+  min-height: 0;
+  margin: .15em 0 0;
+  padding: 0;
+}
+
+.quiz-evidence-list label > span {
+  overflow-wrap: anywhere;
+}
+
+.guoyu-writing-quiz .custom-quiz-form > button {
+  justify-self: start;
+}
+
 .quiz-choice-list label.selected {
   background: var(--primary);
   border-color: var(--primary);

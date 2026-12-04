@@ -781,14 +781,16 @@ Deno.serve(async (req) => {
       }
 
       const coachedPiece = quiz.requested_type === GUOYU_WRITING_PROCESS && quiz.coaching === true
+      let finalWriting = ''
       if (quiz.requested_type === READ_WRITE || coachedPiece) {
         const writingItem = items[quiz.requested_type === READ_WRITE ? 1 : 0]
         const { data: first, error: draftError } = await supabase.from('writing_coach_turns')
           .select('draft').eq('question_id', questionId).eq('participant_id', participantId)
           .eq('item_id', writingItem.id).eq('round', 1).maybeSingle()
         if (draftError) throw draftError
-        if (!first) return jsonResponse({ message: '請先將初稿送給寫作教練。' }, 400)
-        submittedByItem.get(writingItem.id)!.answerText = first.draft
+        const writing = submittedByItem.get(writingItem.id)!
+        finalWriting = writing.answerText || ''
+        if (first) writing.answerText = first.draft
       }
 
       // 寫作教練: the fields were the working-out and this is the piece. It
@@ -796,7 +798,7 @@ Deno.serve(async (req) => {
       // whose point is the article cannot be finished without one.
       const composing = quiz.graded === false && !pictureWriting && (items.length > 1 || coachedPiece)
       const composition = quiz.requested_type === GUOYU_WRITING_PROCESS && !coachedPiece ? '' :
-        typeof input.composition === 'string' ? input.composition.trim().slice(0, coachedPiece ? 4000 : 12000) : ''
+        ((typeof input.composition === 'string' ? input.composition.trim() : '') || finalWriting).slice(0, coachedPiece ? 4000 : 12000)
       if (composing && !composition) {
         return jsonResponse({ message: coachedPiece ? '請完成修訂稿再送出。' : '請先把各段整合成一篇文章再送出。' }, 400)
       }

@@ -66,7 +66,7 @@ test('the real create_question handler keeps current tasks and boards alive for 
     const rows = { questions: [{ ...old }, { ...old, id: 'board', type: 'board' }], sessions: [{ id: 'class', status: 'active', current_question_id: 'task', board_question_id: 'board' }] }
     const context = vm.createContext({
       input: { questionType: type, screenshotId: 'shot', storagePath: 'sessions/class/screenshots/shot.png', boardFormats: ['text'] },
-      action: 'create_question', sessionId: 'class', supabase: database(rows),
+      action: 'create_question', sessionId: 'class', supabase: database(rows), groupAudience: {},
       adaptStudentPrompt, asksForTranslation, splitWrittenAssessmentPrompt, sessionContext: async () => rows.sessions[0], questionTypes: new Set(['send_screen', 'short_answer', 'board']),
       validUuid: () => true, normalizedOptions: () => [], timedTypes: new Set(), spokenTypes: new Set(), boardKinds: new Set(['text']),
       timingSeconds: () => null, MAX_RECORDING_SECONDS, storedObject: async () => ({ ok: true }), sessionTrack: async () => 'mandarin',
@@ -79,6 +79,23 @@ test('the real create_question handler keeps current tasks and boards alive for 
     assert.equal(rows.questions.find(row => row.id === 'board').status, 'active')
     assert.equal(rows.screenshots.length, 1)
   }
+})
+
+test('changing groups does not change visibility of earlier assignments or boards', () => {
+  const definition = participant.match(/    const visibleQuestions = .*/)[0]
+  const questions = [
+    { id: 'old-question', target_participant_ids: ['learner-a'] },
+    { id: 'old-board', target_participant_ids: ['learner-a'] },
+    { id: 'new-question', target_participant_ids: ['learner-b'] },
+    { id: 'class-wide', target_participant_ids: null },
+  ]
+  const visible = (participantId, members) => Array.from(vm.runInNewContext(
+    js(`${definition}\nvisibleQuestions.map(q => q.id)`),
+    { allQuestions: questions, participantId, members },
+  ))
+  assert.deepEqual(visible('learner-a', { 'learner-a': 'red' }), ['old-question', 'old-board', 'class-wide'])
+  assert.deepEqual(visible('learner-a', { 'learner-a': 'blue' }), ['old-question', 'old-board', 'class-wide'])
+  assert.deepEqual(visible('learner-b', { 'learner-b': 'red' }), ['new-question', 'class-wide'])
 })
 
 test('reopening a discussion board leaves the other board open', async () => {
@@ -108,7 +125,7 @@ test('the student loader retains quiz, answer, reading passage and source image 
     const state = {}, calls = []
     const rows = { questions: [task, screen], screenshots: [{ id: 'image', public_url: 'supplement' }, { id: 'source-image', public_url: 'original' }], reading_passages: [{ question_id: task.id, text: 'Reading text' }] }
     const context = {
-      nextSession: { current_question_id: legacyPointer ? screen.id : task.id, level_framework: 'tbcl', level_code: '2' }, allQuestions: rows.questions,
+      nextSession: { current_question_id: legacyPointer ? screen.id : task.id, level_framework: 'tbcl', level_code: '2' }, visibleQuestions: rows.questions,
       readingVocabularyContext,
       allAnswers: [{ question_id: task.id, answer_text: 'my answer' }], screenDispatchQuestion, supportingScreenQuestion,
       supabase: { ...database(rows), functions: { invoke: async (_, { body }) => { calls.push(body); return { data: { quiz: 'ready' } } } } },
@@ -138,7 +155,7 @@ test('students keep distinct boards and see only each board’s shared screensho
   const draftBoard = q('draft-board', 'board', '2026-11-12T01:03:00Z', { status: 'draft' })
   const state = {}
   const context = {
-    allQuestions: [old, firstBoard, secondBoard, draftBoard], allAnswers: [], requestId: 1, loadSequence: { current: 1 },
+    visibleQuestions: [old, firstBoard, secondBoard, draftBoard], allAnswers: [], requestId: 1, loadSequence: { current: 1 },
     supabase: { from(table) {
       return { select: () => ({ in: (_, ids) => ({ data: table === 'screenshots' ? Array.from(ids, id => ({ id })) : [] }) }) }
     } },

@@ -67,10 +67,11 @@ export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy,
   }
   const typeKey = typeTitles[question.type]
   const fallbackTitle = question.title || (typeKey ? participantText(locale, typeKey) : '')
-  const prompt = activityNotice(question.prompt_text || fallbackTitle || participantText(locale, 'interactiveQuestion'), locale)
+  const adapted = question.translations?.adapted
+  const prompt = activityNotice(adapted?.prompt_text || question.prompt_text || fallbackTitle || participantText(locale, 'interactiveQuestion'), locale)
   // Something to put away: 注音 set into the font, or 拼音 above the line.
   const hasReading = Boolean(readingFamily || question.reading_words?.length || question.reading_ruby?.length)
-  const translatedOptions = question.options
+  const translatedOptions = adapted?.options?.length === question.options.length ? adapted.options : question.options
   const displayAnswer = (value: string) => {
     const index = question.options.indexOf(value)
     return index >= 0 ? translatedOptions[index] : value

@@ -293,18 +293,20 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '截圖網址', key: 'screenshotUrl', width: 48 },
   ]
   data.questions.forEach((question, index) => {
-    const questionAnswers = data.answers.filter((answer) => answer.question_id === question.id)
+    const recipients = question.target_participant_ids
+    const recipientCount = recipients?.length ?? data.participants.length
+    const questionAnswers = data.answers.filter(answer => answer.question_id === question.id && (!recipients || recipients.includes(answer.participant_id)))
     const assessed = questionAnswers.filter((answer) => answer.is_correct !== null)
     // A 討論板 is answered by posting to it, and nothing about that reaches the
     // answers table — so this row said 0 about a board the class had filled.
     // Counted in people rather than posts, like every other row here.
     const boardResponders = question.type === 'board'
-      ? new Set(data.boardPosts.filter((post) => post.question_id === question.id && !post.deleted_at).map((post) => post.participant_id)).size
+      ? new Set(data.boardPosts.filter((post) => post.question_id === question.id && !post.deleted_at && (!recipients || recipients.includes(post.participant_id))).map((post) => post.participant_id)).size
       : 0
     const questionAnalysis = analysisMap.get(question.id)
     const quiz = quizByQuestion.get(question.id)
     if (quiz) {
-      const quizAttempts = data.customQuizResults.attempts.filter((attempt) => attempt.quiz_id === quiz.id)
+      const quizAttempts = data.customQuizResults.attempts.filter((attempt) => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
       const quizItems = data.customQuizResults.items.filter((item) => item.quiz_id === quiz.id)
       for (const item of quizItems) {
         const itemAnswers = data.customQuizResults.answers.filter((answer) => answer.item_id === item.id)
@@ -327,7 +329,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
             ? panels.map((_, at) => at + 1).join('、')
             : key?.accepted_answers.join('、') || key?.rubric || '',
           answerCount: itemAnswers.length,
-          responseRate: data.participants.length ? quizAttempts.length / data.participants.length : 0,
+          responseRate: recipientCount ? quizAttempts.length / recipientCount : 0,
           correctRate: scored.length ? correct.length / scored.length : '',
           analysis: questionAnalysis?.response_analysis.understanding_summary || '',
           misconceptions: questionAnalysis?.response_analysis.misconceptions.join('\n') || '',
@@ -344,8 +346,8 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       options: question.options.join('、'),
       correctAnswer: question.correct_answers?.length ? question.correct_answers.join('、') : question.correct_answer || '',
       answerCount: question.type === 'board' ? boardResponders : questionAnswers.length,
-      responseRate: data.participants.length
-        ? (question.type === 'board' ? boardResponders : questionAnswers.length) / data.participants.length
+      responseRate: recipientCount
+        ? (question.type === 'board' ? boardResponders : new Set(questionAnswers.map(answer => answer.participant_id)).size) / recipientCount
         : 0,
       correctRate: assessed.length ? assessed.filter((answer) => answer.is_correct).length / assessed.length : '',
       analysis: questionAnalysis?.response_analysis.understanding_summary || '',

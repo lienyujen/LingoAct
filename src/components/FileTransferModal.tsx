@@ -1,3 +1,4 @@
+import { GroupDispatchPicker, type GroupDispatchRoster } from './GroupDispatchPicker'
 import { OriginalPromptOption } from './OriginalPromptOption'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import type { PresenterMessageKey } from '../lib/presenterI18n'
 type Tab = 'share' | 'collect'
 
 type Props = {
+  groupRoster?: GroupDispatchRoster
   busy: boolean
   sharedFiles: SharedFile[]
   collectQuestion: Question | null
@@ -23,11 +25,11 @@ type Props = {
   onClose: () => void
   onShareFiles: (files: File[]) => Promise<void>
   onDeleteSharedFile: (fileId: string) => Promise<void>
-  onStartCollect: (promptText: string, useOriginalPrompt: boolean) => Promise<void>
+  onStartCollect: (promptText: string, useOriginalPrompt: boolean, targetParticipantIds?: string[]) => Promise<void>
   onStopCollect: () => Promise<void>
   onRefreshResponses: () => Promise<void>
   onAnalyzeResponse: (responseId: string) => Promise<void>
-  onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings) => Promise<void>
+  onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) => Promise<void>
   initialQuizSettings?: CustomQuizSettings | null
 }
 
@@ -65,6 +67,7 @@ export function FileTransferModal({
   onClose,
   onShareFiles,
   onDeleteSharedFile,
+  groupRoster,
   onStartCollect,
   onStopCollect,
   onRefreshResponses,
@@ -81,12 +84,16 @@ export function FileTransferModal({
   const [uploading, setUploading] = useState(false)
   const [expanded, setExpanded] = useState<string>('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const [collectionTargets, setCollectionTargets] = useState<string[]>()
+  const [quizTargets, setQuizTargets] = useState<string[]>()
   const [quizFile, setQuizFile] = useState<SharedFile | null>(null)
   const [quizCount, setQuizCount] = useState('auto')
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizCoaching, setQuizCoaching] = useState(false)
   const [quizDirection, setQuizDirection] = useState('')
 
+  useEffect(() => { if (tab !== 'collect') setCollectionTargets(undefined) }, [tab])
+  useEffect(() => { if (!quizFile) setQuizTargets(undefined) }, [quizFile])
   const collecting = collectQuestion?.status === 'active'
 
   useEffect(() => {
@@ -235,13 +242,14 @@ export function FileTransferModal({
               />
             </label>
             {!collecting && prompt.trim() && <OriginalPromptOption checked={useOriginalPrompt} error={error} onChange={setUseOriginalPrompt} />}
+            {!collecting && groupRoster && <GroupDispatchPicker roster={groupRoster} onChange={setCollectionTargets} />}
             <div className="file-transfer-controls">
               {collecting ? (
                 <button disabled={busy} type="button" onClick={() => void guard(onStopCollect)}>
                   <Square size={16} />{t('stopCollect')}
                 </button>
               ) : (
-                <button disabled={busy} type="button" onClick={() => void guard(() => onStartCollect(prompt, useOriginalPrompt))}>
+                <button disabled={busy || collectionTargets?.length === 0} type="button" onClick={() => void guard(() => onStartCollect(prompt, useOriginalPrompt, collectionTargets))}>
                   <PaperPlaneTilt size={16} />{t('sendUpload')}
                 </button>
               )}
@@ -350,14 +358,15 @@ export function FileTransferModal({
             onSubmit={(event) => {
               event.preventDefault()
               const direction = quizDirection.trim()
-              if (!direction) return
+              if (!direction || quizTargets?.length === 0) return
               const file = quizFile
               setQuizFile(null)
-              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction, quizCoaching)))
+              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction, quizCoaching), quizTargets))
             }}
           >
             <h2 id="file-quiz-title">{t('typeCustomQuiz')}</h2>
             <p className="muted">{t('fileQuizSub', { name: quizFile.name })}</p>
+            {groupRoster && <GroupDispatchPicker roster={groupRoster} onChange={setQuizTargets} />}
             <CustomQuizFields
               coaching={quizCoaching}
               count={quizCount}

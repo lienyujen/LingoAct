@@ -1,3 +1,4 @@
+import { GroupDispatchPicker, type GroupDispatchRoster } from './GroupDispatchPicker'
 import { MAX_RECORDING_SECONDS } from '../../supabase/functions/_shared/recording-limits'
 import { asksForTranslation, splitWrittenAssessmentPrompt } from '../../supabase/functions/_shared/written-assessment'
 import { OriginalPromptOption } from './OriginalPromptOption'
@@ -21,6 +22,7 @@ export type { CustomQuizSettings }
 // added, the non-quiz call would have had to pass undefined for quizSettings
 // just to reach the fields after it.
 export type QuestionDraft = {
+  targetParticipantIds?: string[]
   // Whether the capture goes out with the question. Unticking it is how a
   // teacher asks something that is not about the screen at all — 「你今天學到
   // 什麼？」, a quick poll — without the 不用背景 link that used to live under
@@ -49,6 +51,7 @@ export type QuestionDraft = {
 }
 
 type Props = {
+  groupRoster?: GroupDispatchRoster
   onGenerateInteraction?: (request: Record<string, unknown>) => Promise<InteractionGenerated>
   // 單字卡 has its own 課堂活動 button, which captures the screen and then opens
   // this editor already on the right setting.
@@ -93,7 +96,7 @@ const questionTypes: Array<{ type: QuestionType; label: PresenterMessageKey }> =
   { type: 'pronunciation', label: 'typePronunciation' },
 ]
 
-export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, onCancel, onCreate, onPictureTalk, onGenerateInteraction }: Props) {
+export function QuestionEditor({ groupRoster, preset, initialDraft, error, open, previewUrl, onCancel, onCreate, onPictureTalk, onGenerateInteraction }: Props) {
   const t = usePresenterText()
   const locale = usePresenterLocale()
   const assessmentCopy = locale === 'ja'
@@ -104,6 +107,9 @@ export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, 
         ? ['启用 AI 评分', '例如：请把图中第二段翻译成英语。\n评分标准：意思 70 分，表达 30 分。', '翻译题提交后由 AI 评分。']
         : ['啟用 AI 評分', '例如：請把圖中第二段翻譯成英文。\n評分標準：意思 70 分，表達 30 分。', '翻譯題送出後由 AI 評分。']
   const w = useWorkspaceText()
+  const [targetParticipantIds, setTargetParticipantIds] = useState<string[]>()
+  useEffect(() => { if (!open) setTargetParticipantIds(undefined) }, [open])
+  const groupIncomplete = targetParticipantIds?.length === 0
   const [type, setType] = useState<QuestionType>('multiple_choice')
   const [options, setOptions] = useState(['A', 'B', 'C', 'D'])
   const [allowMultiple, setAllowMultiple] = useState(false)
@@ -206,16 +212,17 @@ export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, 
         className="modal question-modal"
         onSubmit={(event) => {
           event.preventDefault()
+          if (groupIncomplete) return
           if (interactionBusy) return
           if (type === 'custom_quiz') {
             const direction = quizDirection.trim()
             if (isInteraction) {
-              onCreate({ sendScreenshot, type, options: [], allowMultiple: false, promptText: direction, useOriginalPrompt, prepareSeconds: null, answerSeconds: null,
+              onCreate({ targetParticipantIds, sendScreenshot, type, options: [], allowMultiple: false, promptText: direction, useOriginalPrompt, prepareSeconds: null, answerSeconds: null,
                 interaction: { ...interaction, kind: quizType as 'ordering' | 'matching' } })
               return
             }
             if (!direction) return
-            onCreate({ sendScreenshot,
+            onCreate({ targetParticipantIds, sendScreenshot,
               type,
               options: [],
               allowMultiple: false,
@@ -226,7 +233,7 @@ export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, 
             })
             return
           }
-          onCreate({ sendScreenshot,
+          onCreate({ targetParticipantIds, sendScreenshot,
             // Ticking a format is what makes it a board; nothing ticked stays the
             // plain dispatch it has always been.
             type: isBoard ? 'board' : type,
@@ -257,6 +264,7 @@ export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, 
           </label>
         )}
         {error && <p className="error">{uiText(error)}</p>}
+        {groupRoster && <GroupDispatchPicker roster={groupRoster} onChange={setTargetParticipantIds} />}
         <div className="type-grid">
           {offeredTypes.map((item) => (
             <button
@@ -484,7 +492,7 @@ export function QuestionEditor({ preset, initialDraft, error, open, previewUrl, 
           <button className="ghost-button" type="button" onClick={onCancel}>
             <X size={17} />{t('cancel')}
           </button>
-          <button disabled={interactionBusy
+          <button disabled={groupIncomplete || interactionBusy
             || (promptIsTheQuestion && !promptText.trim())
             || (gradedWritten && !writtenPrompt.prompt)
             || (isInteraction ? quizType === 'ordering' && Math.max(interaction.items.length, interaction.tiles.length) < 2 : type === 'custom_quiz' && !quizDirection.trim())} type="submit">

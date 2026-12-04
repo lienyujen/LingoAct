@@ -253,7 +253,7 @@ export function PresenterPage() {
   const { onlineParticipantIds } = useSessionPresence(sessionId, { role: 'presenter' })
   // Worked out here rather than in the roster window, which is only open when
   // the teacher opens it, and sent to each student as their own line.
-  useStandingsBroadcast(sessionId, `${participants.length}:${onlineParticipantIds.join('|')}`)
+  useStandingsBroadcast(sessionId, `${participants.length}:${onlineParticipantIds.join('|')}`, session?.classroom_groups)
   const raisedCount = useMemo(
     () => participants.filter((participant) => participant.hand_raised_at && !participant.removed_at).length,
     [participants],
@@ -1099,7 +1099,7 @@ export function PresenterPage() {
       if (!file) {
         const { data, error } = await supabase.functions.invoke('presenter-action', {
           body: {
-            action: 'create_question',
+            action: 'create_question', targetParticipantIds: draft.targetParticipantIds,
             sessionId,
             presenterToken,
             questionType: type,
@@ -1124,7 +1124,7 @@ export function PresenterPage() {
       }
       if (draft.interaction) {
         const { data, error } = await supabase.functions.invoke('presenter-action', { body: {
-          action: 'interaction_dispatch', sessionId, presenterToken, image: await fileDataUrl(file), direction: promptText, useOriginalPrompt: draft.useOriginalPrompt, ...draft.interaction,
+          action: 'interaction_dispatch', targetParticipantIds: draft.targetParticipantIds, sessionId, presenterToken, image: await fileDataUrl(file), direction: promptText, useOriginalPrompt: draft.useOriginalPrompt, ...draft.interaction,
         } })
         if (error) throw new Error(await edgeFunctionErrorMessage(error, t('captureSendFailed')))
         if (!data?.question) throw new Error(data?.message || t('questionCreateFailed'))
@@ -1155,6 +1155,7 @@ export function PresenterPage() {
       const { data, error } = await supabase.functions.invoke('presenter-action', {
         body: type === 'custom_quiz' ? {
           action: 'create_custom_quiz',
+          targetParticipantIds: draft.targetParticipantIds,
           sessionId,
           presenterToken,
           screenshotId: prepared.screenshotId,
@@ -1164,7 +1165,7 @@ export function PresenterPage() {
           requestedType: quizSettings?.requestedType || 'random',
           coaching: quizSettings?.coaching === true,
         } : {
-          action: 'create_question',
+          action: 'create_question', targetParticipantIds: draft.targetParticipantIds,
           sessionId,
           presenterToken,
           screenshotId: prepared.screenshotId,
@@ -1363,6 +1364,7 @@ export function PresenterPage() {
     try {
       // Unticked means the question goes out on its own: the same dispatch
       // with nothing attached, which is what the 不用背景 entry point used to do.
+      if (draft.targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken: requirePresenterToken() }, '請更新 Supabase 後再分組派送。')
       await uploadQuestionScreenshot(draft.sendScreenshot === false ? null : captureFile, draft)
       setCaptureFile(null)
       setCapturePreviewUrl(null)
@@ -1935,12 +1937,14 @@ export function PresenterPage() {
 
   // Same question type and the same result view as a screenshot quiz; only the
   // material Gemini reads is different.
-  async function createFileQuiz(fileId: string, settings: CustomQuizSettings) {
+  async function createFileQuiz(fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
+      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, '請更新 Supabase 後再分組派送。')
       const data = await callPresenter({
         action: 'create_custom_quiz',
+        targetParticipantIds,
         sessionId,
         presenterToken,
         sharedFileId: fileId,
@@ -2027,12 +2031,13 @@ export function PresenterPage() {
     return () => window.clearInterval(timer)
   }, [question?.id, question?.status, question?.type, refreshFileResponses])
 
-  async function startFileCollect(promptText: string, useOriginalPrompt: boolean) {
+  async function startFileCollect(promptText: string, useOriginalPrompt: boolean, targetParticipantIds?: string[]) {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
+      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, '請更新 Supabase 後再分組派送。')
       const data = await callPresenter({
-        action: 'create_file_request', sessionId, presenterToken, promptText, useOriginalPrompt,
+        action: 'create_file_request', sessionId, presenterToken, promptText, useOriginalPrompt, targetParticipantIds,
       }, t('collectStartFailed'))
       if (!data.question) throw new Error(t('questionCreateFailed'))
       setCollectQuestion(data.question as Question)
@@ -2499,6 +2504,7 @@ export function PresenterPage() {
       />
 
       <QuestionEditor
+        groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
         onGenerateInteraction={async (request) => {
           if (!captureFile) throw new Error(t('captureSendFailed'))
           const data = await callPresenter({ action: 'interaction_generate', sessionId, presenterToken: requirePresenterToken(), image: await fileDataUrl(captureFile), ...request }, t('quizCreateFailed'))
@@ -2515,6 +2521,7 @@ export function PresenterPage() {
       />
       {fileTransferOpen && (
         <FileTransferModal
+          groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
           busy={busy}
           collectQuestion={collectQuestion}
           fileBusyId={fileBusyId}

@@ -368,6 +368,65 @@ Deno.serve(async (req) => {
     }
     async function isEnglishSession() { return await sessionTrack() === 'en' }
 
+    if (action === 'change_classroom_groups') {
+      if (!['add', 'rename', 'remove', 'assign', 'open', 'close', 'import', 'generate'].includes(input.operation)) {
+        return jsonResponse({ message: '分組操作不正確。' }, 400)
+      }
+      const { data, error } = await supabase.rpc('change_classroom_groups', {
+        target_session: sessionId, actor: null, operation: input.operation, input: input.change || {},
+      })
+      if (error) return jsonResponse({ message: error.code === 'P0001' ? error.message : '無法更新分組，請確認 Supabase 已更新。' }, 409)
+      return jsonResponse({ groups: data })
+    }
+
+    if (action === 'get_group_score_records') {
+      async function readPages<T>(query: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+        const rows: T[] = []
+        const size = 500
+        for (let offset = 0; ; offset += size) {
+          const { data, error } = await query(offset, offset + size - 1)
+          if (error) throw error
+          rows.push(...(data || []))
+          if (!data || data.length < size) return rows
+        }
+      }
+      const [attempts, uploads, posts] = await Promise.all([
+        readPages((start, end) => supabase.from('quiz_attempts').select('question_id, participant_id, submitted_at, status, total_score, max_score')
+          .eq('session_id', sessionId).order('id').range(start, end)),
+        readPages((start, end) => supabase.from('file_responses').select('question_id, participant_id, submitted_at, analysis_status, analysis_json')
+          .eq('session_id', sessionId).order('submitted_at').order('id').range(start, end)),
+        readPages((start, end) => supabase.from('board_posts').select('question_id, participant_id, deleted_at, reply_to')
+          .eq('session_id', sessionId).is('deleted_at', null).order('id').range(start, end)),
+      ])
+      return jsonResponse({ attempts, uploads, posts })
+    }
+
+    if (action === 'check_group_dispatch') {
+      const { error } = await supabase.from('questions').select('target_participant_ids').eq('session_id', sessionId).limit(1)
+      if (error) throw error
+      return jsonResponse({ supported: true })
+    }
+
+    let groupAudience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}
+    if (['create_question', 'create_custom_quiz', 'create_file_request', 'interaction_dispatch'].includes(action) &&
+        input.targetParticipantIds !== undefined) {
+      const targets = input.targetParticipantIds
+      if (!Array.isArray(targets) || !targets.length || targets.length > 5000 || !targets.every(validUuid)) {
+        return jsonResponse({ message: '請選擇至少一位有效學員。' }, 400)
+      }
+      const ids = [...new Set<string>(targets)]
+      for (let index = 0; index < ids.length; index += 100) {
+        const batch = ids.slice(index, index + 100)
+        const { data, error } = await supabase.from('participants').select('id')
+          .eq('session_id', sessionId).is('removed_at', null).in('id', batch)
+        if (error) throw error
+        if (data?.length !== batch.length) {
+          return jsonResponse({ message: '派送名單已有變更，請重新預覽組別。' }, 409)
+        }
+      }
+      groupAudience = { target_participant_ids: ids, assignment_audience: ids }
+    }
+
     if (action === 'assignment_progress' || action === 'repeat_assignment') {
       if (!validUuid(input.questionId) || (action === 'repeat_assignment' && !validUuid(input.requestId))) {
         return jsonResponse({ message: 'Invalid assignment.' }, 400)
@@ -389,7 +448,7 @@ Deno.serve(async (req) => {
       return await guoyuReadWrite(supabase, sessionId, input)
     }
 
-    if (['interaction_generate', 'interaction_dispatch', 'interaction_key'].includes(action)) return await screenshotInteraction(supabase, sessionId, input)
+    if (['interaction_generate', 'interaction_dispatch', 'interaction_key'].includes(action)) return await screenshotInteraction(supabase, sessionId, input, groupAudience)
 
     if (action === 'update_session') {
       const values: Record<string, boolean | number | string | string[] | null> = {}
@@ -619,11 +678,12 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'create_file_request') {
-      const promptText = await rewritePrompt('file upload', typeof input.promptText === 'string' ? input.promptText.trim().slice(0, 1000) : '')
+      const promptText = typeof input.promptText === 'string' ? input.promptText.trim().slice(0, 1000) : ''
       const { error: stopError } = await stopActiveQuestions(supabase, sessionId, new Date().toISOString())
       if (stopError) throw stopError
       const { data: question, error } = await supabase.from('questions').insert({
         session_id: sessionId,
+        ...groupAudience,
         type: 'file_upload',
         status: 'active',
         title: activityTitle(await sessionTrack(), 'file_upload', '檔案上傳'),
@@ -633,6 +693,16 @@ Deno.serve(async (req) => {
       const { error: sessionError } = await supabase.from('sessions')
         .update({ current_question_id: question.id }).eq('id', sessionId)
       if (sessionError) throw sessionError
+      if (promptText && input.useOriginalPrompt !== true && typeof EdgeRuntime !== 'undefined') {
+        EdgeRuntime.waitUntil((async () => {
+          const adapted = await rewritePrompt('file upload', promptText)
+          if (adapted === promptText) return
+          const { error: updateError } = await supabase.from('questions').update({
+            translations: { adapted: { prompt_text: adapted } },
+          }).eq('id', question.id).eq('session_id', sessionId)
+          if (updateError) throw updateError
+        })().catch(error => console.error('File request adaptation failed:', error)))
+      }
       return jsonResponse({ question })
     }
 
@@ -1138,7 +1208,7 @@ Deno.serve(async (req) => {
       const { data: classRow } = await supabase.from('sessions')
         .select('teaching_language, guidance_language, level_framework, level_code').eq('id', sessionId).maybeSingle()
       const fixedLevel = usesLevelledPrompts(classRow?.teaching_language)
-      const quizPreviewPrompt = fixedLevel ? null : direction
+      const quizPreviewPrompt = direction
       const classInstruction = [
         trackInstruction(classRow?.teaching_language, fixedLevel),
         levelInstruction(classRow?.level_framework ?? null, classRow?.level_code ?? null, fixedLevel ? '' : direction),
@@ -1235,6 +1305,7 @@ Deno.serve(async (req) => {
       const quizId = crypto.randomUUID()
       const { data: pendingQuestion, error: questionError } = await supabase.from('questions').insert({
         id: questionId,
+        ...groupAudience,
         session_id: sessionId,
         screenshot_id: fromListening ? listeningScreenshotId : (fromSharedFile ? null : screenshotId),
         listening_clip_id: fromListening ? listeningClipId : null,
@@ -2458,11 +2529,20 @@ Deno.serve(async (req) => {
       if (gradeWritten && !draftPrompt) return jsonResponse({ message: '請填寫要給學生作答的題目。' }, 400)
       const suffix = typeof input.promptSuffix === 'string' ? input.promptSuffix.trim().slice(0, 500) : ''
       const adaptOptions = ['poll', 'multiple_choice'].includes(type)
-      const { prompt, options } = await adaptStudentPrompt(
-        type === 'pronunciation' || translation || input.useOriginalPrompt === true || (!draftPrompt && !originalOptions.length) ? null : await sessionContext(),
-        type, draftPrompt, { options: adaptOptions ? originalOptions : [] },
-      )
-      const promptText = [prompt, suffix].filter(Boolean).join('\n\n')
+      const promptText = [draftPrompt, suffix].filter(Boolean).join('\n\n')
+      function translateAfterPublish(questionId: string) {
+        if (type === 'pronunciation' || type === 'send_screen' || translation || input.useOriginalPrompt === true
+          || (!draftPrompt && (!adaptOptions || !originalOptions.length))) return
+        const translate = async () => {
+          const adapted = await adaptStudentPrompt(await sessionContext(), type, draftPrompt, { options: adaptOptions ? originalOptions : [] })
+          if (adapted.prompt === draftPrompt && adapted.options.every((option, index) => option === originalOptions[index])) return
+          const { error } = await supabase.from('questions').update({ translations: {
+            adapted: { prompt_text: [adapted.prompt, suffix].filter(Boolean).join('\n\n'), options: adapted.options },
+          } }).eq('session_id', sessionId).eq('id', questionId)
+          if (error) throw error
+        }
+        if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(translate().catch(error => console.error('Question adaptation failed:', error)))
+      }
       const titles: Record<string, string> = {
         send_screen: '派送畫面',
         poll: '投票題',
@@ -2508,7 +2588,7 @@ Deno.serve(async (req) => {
         const questionId = crypto.randomUUID(), quizId = crypto.randomUUID(), itemId = crypto.randomUUID()
         try {
           const { error: draftError } = await supabase.from('questions').insert({
-            id: questionId, session_id: sessionId, type: 'custom_quiz', status: 'draft',
+            id: questionId, session_id: sessionId, ...groupAudience, type: 'custom_quiz', status: 'draft',
             screenshot_id: hasBackdrop ? screenshotId : null, title, prompt_text: promptText,
             answer_seconds: answerSeconds,
           })
@@ -2539,6 +2619,7 @@ Deno.serve(async (req) => {
         }
         const { data: published, error } = await supabase.from('questions').select('*').eq('id', questionId).single()
         if (error) throw error
+        translateAfterPublish(questionId)
         return jsonResponse({ question: published })
       }
 
@@ -2554,12 +2635,13 @@ Deno.serve(async (req) => {
         .from('questions')
         .insert({
           session_id: sessionId,
+          ...groupAudience,
           screenshot_id: hasBackdrop ? screenshotId : null,
           type,
           status: 'active',
           title: activityTitle(await sessionTrack(), type, titles[type]),
           prompt_text: promptText || null,
-          options: adaptOptions ? options : originalOptions,
+          options: originalOptions,
           translations,
           allow_multiple: allowMultiple,
           prepare_seconds: prepareSeconds,
@@ -2595,6 +2677,7 @@ Deno.serve(async (req) => {
         .eq('id', sessionId)
         .eq('status', 'active')
       if (sessionError) throw sessionError
+      translateAfterPublish(question.id)
       return jsonResponse({ question })
     }
 

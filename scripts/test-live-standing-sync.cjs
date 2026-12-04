@@ -95,6 +95,7 @@ async function main() {
       return { data: action.includes('quiz') ? { attempts: [] } : action.includes('board') ? { posts: [] } : { responses: [] }, error: null }
     } },
   }
+  const classroomGroups = load('src/lib/classroomGroups.ts')
   const api = load('src/lib/standings.ts', {
     ...hookClock.globals,
     navigator: { onLine: true },
@@ -102,12 +103,16 @@ async function main() {
       addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) },
     require: name => name === 'react' ? { useRef: current => ({ current }), useCallback: fn => fn, useState: () => [null, () => {}], useEffect: fn => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup) } }
       : name.includes('participation') ? participation : name.includes('presenterAuth') ? { getPresenterCredential: () => 'fixture' }
-      : name.includes('realtimeSnapshot') ? snapshots : { requireSupabase: () => client },
+      : name.includes('classroomGroups') ? classroomGroups : name.includes('realtimeSnapshot') ? snapshots : { requireSupabase: () => client },
   })
-  api.useStandingsBroadcast('class', 'presence')
+  api.useStandingsBroadcast('class', 'presence', { groups: [{ id: 'team-a' }, { id: 'team-b' }], members: { p0: 'team-a', p1: 'team-b' } })
   await hookClock.tick(350); await hookClock.tick(1000)
   assert.equal(reads, 6); assert.equal(privateReads, 3)
-  const initialScore = sent.at(-1).payload.rows.find(row => row.id === 'p0').score
+  const initial = sent.at(-1).payload.rows.find(row => row.id === 'p0')
+  const initialScore = initial.score
+  assert.equal(initial.group.id, 'team-a')
+  assert.equal(initial.group.average, initialScore)
+  assert.equal(initial.group.rank, 1)
   const emit = (table, eventType, row) => bindings.find(binding => binding.type === 'postgres_changes' && binding.filter.table === table).callback({ eventType, new: eventType === 'DELETE' ? {} : row, old: eventType === 'DELETE' ? row : {} })
   for (let i = 0; i < 145; i++) {
     const row = { id: `award${i}`, session_id: 'class', participant_id: `p${i}`, points: 1 }

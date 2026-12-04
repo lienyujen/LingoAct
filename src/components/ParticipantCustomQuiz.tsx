@@ -24,6 +24,7 @@ export type QuizSubmission = Array<{ itemId: string; answerText?: string; answer
 type Props = {
   data: ParticipantQuizData
   busy: boolean
+  adaptedPrompt?: string | null
   levelCode?: string | null
   assessmentDeadline?: number | null
   assessmentClosed?: boolean
@@ -38,7 +39,7 @@ type Props = {
 // limit is actually enforced; this only decides what the button says.
 const COACH_ROUNDS = 3
 
-export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, onAskCoach, strokeCredentials, levelCode, assessmentDeadline = null, assessmentClosed = false }: Props) {
+export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRetry, onSubmit, onAskCoach, strokeCredentials, levelCode, assessmentDeadline = null, assessmentClosed = false }: Props) {
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
   const [choiceAnswers, setChoiceAnswers] = useState<Record<string, string>>({})
   // Seeded from the shuffled fragments the server sent, so an untouched item is
@@ -178,7 +179,7 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
           const response = data.answers.find((answer) => answer.item_id === item.id)
           return (
             <article className="quiz-graded-item" key={item.id}>
-              <div><strong>{index + 1}. {item.prompt_text}</strong></div>
+              <div><strong>{index + 1}. {adaptedPrompt || item.prompt_text}</strong></div>
               <p className="quiz-written-back">{response?.answer_text}</p>
               {data.quiz.interaction_mode && <InteractionReadout item={item} values={response?.answer_values || []} />}
               {/* Written back to them, not only to the teacher's panel: notes
@@ -193,7 +194,7 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
           const response = data.answers.find((answer) => answer.item_id === item.id)
           return (
             <article className="quiz-graded-item" key={item.id}>
-              <div><strong>{index + 1}. {item.prompt_text}</strong><span>{response?.score ?? 0}/{item.points}</span></div>
+              <div><strong>{index + 1}. {adaptedPrompt || item.prompt_text}</strong><span>{response?.score ?? 0}/{item.points}</span></div>
               <p>{localizedFeedback(response?.feedback, locale)}</p>
               {data.quiz.interaction_mode && <InteractionReadout item={item} values={response?.answer_values || []} />}
             </article>
@@ -231,7 +232,7 @@ export function ParticipantCustomQuiz({ data, busy, locale, onRetry, onSubmit, o
           const options = item.options
           return (
             <fieldset className="custom-quiz-item" key={item.id}>
-              <legend>{!writtenAssessment && <span>{index + 1}</span>}{item.prompt_text}{!writing && data.quiz.graded && <small>{item.points} {participantText(locale, 'points')}</small>}</legend>
+              <legend>{!writtenAssessment && <span>{index + 1}</span>}{adaptedPrompt || item.prompt_text}{!writing && data.quiz.graded && <small>{item.points} {participantText(locale, 'points')}</small>}</legend>
               {readWrite && item.position === 1 && (
                 <fieldset className="quiz-choice-list">
                   <legend>圈選 {quoteCount} 處原文，再說明理由</legend>

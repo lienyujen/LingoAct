@@ -1,3 +1,5 @@
+import { ParticipantGroupChoice } from '../components/ParticipantGroupChoice'
+import type { ClassroomGroupState } from '../types'
 import { answerDeadline } from '../lib/questionTiming'
 import { usesTraditionalFlashcardHandwriting } from '../lib/hanStrokePractice'
 import { readingVocabularyContext } from '../../supabase/functions/_shared/chinese-word-matching.ts'
@@ -188,6 +190,20 @@ export function ParticipantPage() {
   // Only once it is known. Until then nothing is said, so a page that has just
   // opened never flashes 下課中 at a class that is running.
   const onBreak = presenterOnline === false
+  const groupState = session?.classroom_groups
+  const myGroup = groupState?.groups.find(group => participantId && group.id === groupState.members[participantId])
+  const groupRank = myGroup && standing?.group?.id === myGroup.id ? standing.group : null
+
+  async function chooseClassroomGroup(choice: { groupId?: string; name?: string; round: string }) {
+    const { data, error } = await requireSupabase().functions.invoke('participant-action', {
+      body: { action: 'choose_classroom_group', sessionId, participantId, participantToken, ...choice },
+    })
+    if (error || !data?.groups) throw new Error(await participantFunctionMessage(error, '無法選組。'))
+    const next = data.groups as ClassroomGroupState
+    setSession(current => current?.classroom_groups?.round === choice.round ? { ...current, classroom_groups: next } : current)
+    readCache.current.invalidate('sessions')
+    void loadAll()
+  }
 
   // The class's 導引語 is what the page opens in, and it has to win when the
   // teacher changes it. See localeForDispatchedGuidance for why reading it out
@@ -240,6 +256,7 @@ export function ParticipantPage() {
       markSessionGone()
       return
     }
+    const visibleQuestions = ((allQuestions || []) as Question[]).filter(item => !item.target_participant_ids || item.target_participant_ids.includes(participantId))
     const nextSession = sessionData as Session | null
     setSession(nextSession)
 
@@ -250,10 +267,11 @@ export function ParticipantPage() {
     if (!handMutation.current && participantRevision.current.accepts(participantReadRevision)) setParticipant(participantData as Participant | null)
     let activeQuestion: Question | null = null
     if (nextSession?.current_question_id) {
-      const cachedQuestion = ((allQuestions || []) as Question[]).find(item => item.id === nextSession.current_question_id)
+      const cachedQuestion = visibleQuestions.find(item => item.id === nextSession.current_question_id)
       const dispatched = cachedQuestion || (await read(`questions:${nextSession.current_question_id}`, () => supabase.from('questions').select('*').eq('id', nextSession.current_question_id!).single())).data
-      const questionData = screenDispatchQuestion(dispatched as Question | null, (allQuestions || []) as Question[])
-      const supporting = supportingScreenQuestion(questionData, (allQuestions || []) as Question[])
+      const candidate = dispatched as Question | null
+      const questionData = screenDispatchQuestion(candidate?.target_participant_ids && !candidate.target_participant_ids.includes(participantId) ? null : candidate, visibleQuestions)
+      const supporting = supportingScreenQuestion(questionData, visibleQuestions)
       if (supporting?.screenshot_id) {
         const { data } = await read(`screenshots:${supporting.screenshot_id}`, () => supabase.from('screenshots').select('*').eq('id', supporting.screenshot_id!).single())
         if (requestId !== loadSequence.current) return
@@ -397,7 +415,7 @@ export function ParticipantPage() {
         .map((row) => [row.question_id as string, row.output_json as QuestionAnalysis]),
     ))
     const participantAnswers = (allAnswers || []) as Answer[]
-    const dispatched = ((allQuestions || []) as Question[]).filter(item => item.status !== 'draft')
+    const dispatched = (visibleQuestions).filter(item => item.status !== 'draft')
     const boards = dispatched.filter(item => item.type === 'board')
     const history = dispatched.filter(item => item.type !== 'board')
     const dispatchedIds = history.map(item => item.id)
@@ -637,7 +655,7 @@ export function ParticipantPage() {
     const check = async () => {
       if (document.visibilityState === 'hidden' || navigator.onLine === false) return
       const { data, error } = await requireSupabase().from('sessions')
-        .select('id,current_question_id,status,sentence_wall_enabled,danmaku_enabled,board_question_id,guidance_language,teaching_language')
+        .select('id,current_question_id,status,sentence_wall_enabled,danmaku_enabled,board_question_id,guidance_language,teaching_language' + (latestSession.current?.classroom_group_revision === undefined ? '' : ',classroom_group_revision'))
         .eq('id', sessionId).maybeSingle()
       if (error) return
       if (!data) {
@@ -727,7 +745,7 @@ export function ParticipantPage() {
     const answerValues = Array.isArray(value) ? value : null
     const singleValue = Array.isArray(value) ? null : value
     try {
-      const { data, error: insertError } = await requireSupabase()
+      const insert = requireSupabase()
         .from('answers')
         .insert({
           session_id: sessionId,
@@ -738,8 +756,8 @@ export function ParticipantPage() {
           answer_values: isShortAnswer ? null : answerValues,
           answer_text: isShortAnswer ? singleValue : null,
         })
-        .select('*')
-        .single()
+      if (question.target_participant_ids && participantToken) insert.setHeader('x-lingoact-participant-token', participantToken)
+      const { data, error: insertError } = await insert.select('*').single()
       if (insertError) throw insertError
       readCache.current.invalidate('answers')
       setAnswer(data as Answer)
@@ -1084,8 +1102,9 @@ export function ParticipantPage() {
         </h1>
         {participant && participantToken && (
           <div className="participant-header-side">
-            {standing && (
+            {(standing || myGroup) && (
               <div className="participant-standing">
+                {standing && <>
                 <span className="participant-score" title={participantText(locale, 'standingScore')}>
                   {standing.score} {participantText(locale, 'standingPoints')}
                 </span>
@@ -1098,6 +1117,14 @@ export function ParticipantPage() {
                     title={standing.badges.map((badge) => `${badge.label}：${badge.detail}`).join('\n')}
                   >
                     {standing.badges.map((badge) => <span key={badge.key}>{badge.icon}</span>)}
+                  </span>
+                )}
+                </>}
+                {myGroup && (
+                  <span className="participant-group-standing">
+                    <span aria-hidden="true">{myGroup.icon}</span><strong>{myGroup.name}</strong>
+                    {groupRank && <span>{locale === 'en' ? 'Avg.' : '平均'} {new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(groupRank.average)}
+                      {' · '}{locale === 'en' ? 'Rank' : '組排名'} {groupRank.rank}/{groupRank.total}</span>}
                   </span>
                 )}
               </div>
@@ -1115,6 +1142,9 @@ export function ParticipantPage() {
           </div>
         )}
       </header>
+      {participantId && participantToken && groupState?.round && session?.status === 'active' && (
+        <ParticipantGroupChoice key={groupState.round} state={groupState} participantId={participantId} locale={locale} onChoose={chooseClassroomGroup} />
+      )}
       {onBreak && (
         <section className="panel participant-break" aria-live="polite">
           <span className="participant-break-icon"><Coffee size={26} /></span>
@@ -1146,7 +1176,7 @@ export function ParticipantPage() {
           mode={question.type === 'drawing' ? 'drawing' : 'upload'}
           participantId={participant.id}
           participantToken={participantToken}
-          promptText={question.prompt_text}
+          promptText={question.translations?.adapted?.prompt_text || question.prompt_text}
           questionId={question.id}
           sessionId={sessionId}
           wantsCaption={question.wants_caption}
@@ -1253,7 +1283,7 @@ export function ParticipantPage() {
       {question?.teaching_mode === 'pair' || question?.teaching_mode === 'reading_evidence' || question?.type === 'board' ? null : question?.type === 'custom_quiz' ? (quizData?.quiz?.question_id === question.id ? (
         quizData.quiz.requested_type === 'flashcard'
           ? <ParticipantFlashcards strokePractice={flashcardStrokePractice} learningCredentials={participantId && participantToken ? { sessionId, participantId, participantToken } : undefined} key={question.id} active={question.status === 'active'} cardFontUrl={question?.card_font_url} data={quizData} locale={locale} onTry={submitFlashcardTry} />
-          : <ParticipantCustomQuiz levelCode={session?.level_code} assessmentDeadline={answerDeadline(question)} assessmentClosed={question.status !== 'active'} strokeCredentials={strokePractice && participantId && participantToken ? { sessionId, participantId, participantToken } : undefined} key={question.id} data={quizData} busy={quizBusy} locale={locale} onAskCoach={askWritingCoach} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
+          : <ParticipantCustomQuiz adaptedPrompt={quizData.quiz.interaction_mode && quizData.items.length === 1 ? question.translations?.adapted?.prompt_text : undefined} levelCode={session?.level_code} assessmentDeadline={answerDeadline(question)} assessmentClosed={question.status !== 'active'} strokeCredentials={strokePractice && participantId && participantToken ? { sessionId, participantId, participantToken } : undefined} key={question.id} data={quizData} busy={quizBusy} locale={locale} onAskCoach={askWritingCoach} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
       ) : (
         <section className="panel participant-question quiz-loading-panel" aria-live="polite">
           <h2>{participantText(locale, 'customQuiz')}</h2>

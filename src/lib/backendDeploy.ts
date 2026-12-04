@@ -228,7 +228,10 @@ export async function verifyBackend(ref: string, token: string) {
               ('sessions','caption_position'),
               ('participants','removed_at'),
               ('participants','hand_raised_at'),
-              ('questions','max_pins')
+              ('questions','max_pins'),
+              ('questions','target_participant_ids'),
+              ('sessions','classroom_groups'),
+              ('sessions','classroom_group_revision')
             )) as columns`,
     '檢查部署結果失敗',
   )
@@ -250,8 +253,8 @@ export async function verifyBackend(ref: string, token: string) {
   if (!(Number(first.readings) >= 18636)) {
     throw new Error(`注音讀音資料未建立完整（找到 ${first.readings ?? 0}/18636），請使用新版重新部署。`)
   }
-  if (Number(first.columns) < 8) {
-    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/8）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
+  if (Number(first.columns) < 11) {
+    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/11）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
   }
   if (Number(first.buckets) < 3) {
     throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/3）。請到 Supabase 後台 → Storage 手動建立 lingoact-screenshots（公開）、lingoact-files（公開）與 lingoact-recordings（非公開）。`)

@@ -1,3 +1,5 @@
+import { groupStandings } from '../lib/classroomGroups'
+import { ManualClassroomGroups } from '../components/ManualClassroomGroups'
 import { onlineClassIds } from '../lib/classroomProjection'
 import { createBatchedRefresh, createRealtimeSnapshot } from '../lib/realtimeSnapshot'
 import { createSerializedReload } from '../lib/serializedReload'
@@ -76,6 +78,7 @@ export function RosterPage() {
   // The session row carries two things this window needs and nothing else
   // knows: which question the class is actually on, and which language it is
   // being taught in.
+  const [groupsOpen, setGroupsOpen] = useState(false)
   const [session, setSession] = useState<Session | null>(null)
   const [uploadMarks, setUploadMarks] = useState<FileResponse[]>([])
   const [events, setEvents] = useState<SessionEvent[]>([])
@@ -414,6 +417,7 @@ export function RosterPage() {
       <header className="roster-heading">
         <h1><Users size={17} />{t('rosterTitle')}</h1>
         <span className="roster-heading-actions">
+          <button type="button" className="ghost-button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(open => !open)}>分組</button>
           <button
             aria-label={t('rosterManageLabel')}
             className="icon-button ghost-button"
@@ -434,6 +438,16 @@ export function RosterPage() {
           </button>
         </span>
       </header>
+      {groupsOpen && <ManualClassroomGroups sessionId={sessionId} participants={participants} onlineIds={[...onlineParticipantIds]} state={session?.classroom_groups} onUpdate={groups => setSession(current => current ? { ...current, classroom_groups: groups } : current)} />}
+      {groupsOpen && session?.classroom_groups && (
+        <ol className="classroom-group-ranks">
+          {Array.from(groupStandings(session.classroom_groups, rows.flatMap(row => row.participation ? [{
+            id: row.participation.participant.id, score: row.participation.score + row.points,
+          }] : [])).values()).map(group => (
+            <li key={group.id}>{group.rank}. {session.classroom_groups?.groups.find(item => item.id === group.id)?.name} · {group.average.toFixed(1)}</li>
+          ))}
+        </ol>
+      )}
 
       <div className="roster-toolbar">
         <span className="roster-count">

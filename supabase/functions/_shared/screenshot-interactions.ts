@@ -1,3 +1,4 @@
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 import { adaptStudentPrompt } from './student-prompt.ts'
 import { activityTitle } from './activity-language.ts'
 import { requireEnglishMaterial } from './english-material.ts'
@@ -23,7 +24,7 @@ function picture(value: unknown) {
   return { mimeType: matched[1], base64: matched[2] }
 }
 
-async function generate(db: Db, sessionId: string, input: Input) {
+async function generate(db: Db, sessionId: string, input: Input, audience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}) {
   const { data: session, error } = await db.from('sessions').select('teaching_language,level_framework,level_code').eq('id', sessionId).single()
   check(error)
   const kind = input.kind === 'matching' ? 'matching' : input.kind === 'regions' ? 'regions' : 'ordering'
@@ -78,7 +79,7 @@ function sameSentence(items: string[], sentence: string) {
 // Asking the model not to reword is a request; this is the check. A 語句排序
 // whose chunks do not reassemble into the sentence they came from is not a
 // harder version of the exercise, it is a different sentence.
-async function generateOrdering(db: Db, sessionId: string, input: Input) {
+async function generateOrdering(db: Db, sessionId: string, input: Input, audience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}) {
   const first = await generate(db, sessionId, input)
   if (!input.sentenceMode) return first
   const items = Array.isArray(first.items) ? first.items : []
@@ -96,7 +97,7 @@ async function generateOrdering(db: Db, sessionId: string, input: Input) {
   return retried.length && retry.sentence && sameSentence(retried, retry.sentence) ? retry : first
 }
 
-export async function screenshotInteraction(db: Db, sessionId: string, input: Input) {
+export async function screenshotInteraction(db: Db, sessionId: string, input: Input, audience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}) {
   if (input.action === 'interaction_generate') return jsonResponse(await generateOrdering(db, sessionId, input))
   if (input.action === 'interaction_key') {
     const quiz = await db.from('quizzes').select('*').eq('session_id', sessionId).eq('question_id', input.questionId).eq('interaction_mode', true).single()
@@ -135,9 +136,6 @@ export async function screenshotInteraction(db: Db, sessionId: string, input: In
   const hasTiles = kind === 'ordering' && tiles.length > 0
   if (hasTiles) correct = tiles.map(() => crypto.randomUUID())
   if (correct.length < 2 || new Set(correct).size !== correct.length) throw new Error('找不到足夠且不同的項目，請換截圖或補充出題方向。')
-  if (typeof input.direction === 'string' && input.direction.trim()) {
-    title = (await adaptStudentPrompt(session.data, kind, title, { original: input.useOriginalPrompt === true, maxLength: 2000 })).prompt
-  }
   const english = session.data.teaching_language === 'en'
   const titleFallback = activityTitle(session.data.teaching_language, kind, kind === 'matching' ? '配對題' : '排序題')
   const activityPrompt = english ? (kind === 'matching' ? 'Match each answer to its prompt.' : 'Put the items in order.') : session.data.teaching_language === 'putonghua' ? (kind === 'matching' ? '把答案匹配到对应的题目。' : '将项目按顺序排列。') : (kind === 'matching' ? '把答案配到對應的題目。' : '排出你認為的順序。')
@@ -158,7 +156,7 @@ export async function screenshotInteraction(db: Db, sessionId: string, input: In
     // Upload shuffled, with opaque names: timestamps must not reveal the key.
     if (hasTiles) for (const value of options) images.push((await uploadImage(tiles[correct.indexOf(value)])).url)
     const source = input.shareScreenshot === true ? await uploadImage(input.image) : null
-    check((await db.from('questions').insert({ id, session_id: sessionId, type: 'custom_quiz', status: 'draft', title: title || titleFallback, prompt_text: title || null, screenshot_id: source?.id || null })).error)
+    check((await db.from('questions').insert({ id, session_id: sessionId, ...audience, type: 'custom_quiz', status: 'draft', title: title || titleFallback, prompt_text: title || null, screenshot_id: source?.id || null })).error)
     const graded = kind === 'matching' || input.hasAnswer !== false
     check((await db.from('quizzes').insert({ id: quizId, session_id: sessionId, question_id: id, title: title || titleFallback, direction: title || (english ? 'Arrange the items, then submit.' : '完成拖曳後送出。'), requested_type: kind, requested_count: 1, graded, interaction_mode: true })).error)
     check((await db.from('quiz_items').insert({ id: itemId, quiz_id: quizId, position: 1, type: kind, prompt_text: title || activityPrompt, options, pair_prompts: prompts, option_images: images, sentence_mode: kind === 'ordering' && !hasTiles && input.sentenceMode === true, points: 100 })).error)
@@ -172,5 +170,13 @@ export async function screenshotInteraction(db: Db, sessionId: string, input: In
   }
   const question = await db.from('questions').select('*').eq('id', id).single()
   check(question.error)
+  if (typeof input.direction === 'string' && input.direction.trim() && input.useOriginalPrompt !== true && typeof EdgeRuntime !== 'undefined') {
+    EdgeRuntime.waitUntil((async () => {
+      const adapted = await adaptStudentPrompt(session.data, kind, title, { maxLength: 2000 })
+      if (adapted.prompt === title) return
+      check((await db.from('questions').update({ translations: { adapted: { prompt_text: adapted.prompt } } })
+        .eq('id', id).eq('session_id', sessionId)).error)
+    })().catch(error => console.error('Interaction adaptation failed:', error)))
+  }
   return jsonResponse({ question: question.data })
 }

@@ -1,3 +1,12 @@
+export type ClassroomGroup = { id: string; name: string; icon: string }
+export type ClassroomGroupState = {
+  groups: ClassroomGroup[]
+  members: Record<string, string>
+  chosen: Record<string, true>
+  round: string | null
+  allowCustom: boolean
+}
+
 // AI-generated translations of stored content, keyed by content locale — 'en',
 // 'ja', 'zh_tw'. It was a single optional 'en' field while English was the only
 // language a student could read in; the key is now whichever guidance language
@@ -5,6 +14,8 @@
 export type Translated<T> = Record<string, T | undefined>
 
 export type Session = {
+  classroom_groups?: ClassroomGroupState | null
+  classroom_group_revision?: number
   classroom_sync_version?: number
   id: string
   title: string
@@ -252,6 +263,7 @@ export type BuzzerSessionEvent = {
 export type SessionEvent = LotterySessionEvent | BuzzerSessionEvent
 
 export type Question = {
+  target_participant_ids?: string[] | null
   source_question_id?: string | null
   learning_focus?: string | null
   teaching_mode?: 'practice' | 'discussion' | 'pair' | 'reading_evidence' | null

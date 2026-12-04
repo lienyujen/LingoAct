@@ -27,10 +27,13 @@ test('student discussion posts and replies preserve mixed-language text', async 
   const check = ts.transpile(`${source.slice(start, end)}\n${source.slice(replyStart, replyEnd)}\n(async () => { await submitText(); await submitReply(parentId) })()`)
   const context = {
     useCallback: fn => fn, session: { id: sessionId, anonymous_enabled: false }, question: { id: 'board' },
-    participant: { id: participantId, name: 'Learner' }, draft: body, replyDraft: body, parentId: postId,
+    grouped: true, participantToken: 'test-board-token', participant: { id: participantId, name: 'Learner' }, draft: body, replyDraft: body, parentId: postId,
     requireSupabase: () => ({ from(table) {
       assert.equal(table, 'board_posts')
-      return { insert: async row => { operations.push(row); return { error: null } } }
+      return { insert: row => ({
+        setHeader: (key, value) => assert.deepEqual([key, value], ['x-lingoact-participant-token', 'test-board-token']),
+        then: resolve => { operations.push(row); resolve({ error: null }) },
+      }) }
     } }),
     loadMine: noOp, loadWall: noOp, setBusy: noOp, setDraft: noOp, setComposing: noOp,
     setReplyDraft: noOp, setReplyTo: noOp, setError: error => assert.equal(error, ''),

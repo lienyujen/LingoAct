@@ -1,3 +1,4 @@
+import { textbookBody, verifyTextbookLesson } from '../_shared/guoyu-textbook-review.ts'
 import { guoyuSchoolAnnotationScope, guoyuSchoolReadings } from '../_shared/guoyu-school-readings.ts'
 import { annotateReadingChunks } from '../_shared/reading-annotation-chunks.ts'
 import { callAiJson, corsHeaders, errorDetail, jsonResponse } from '../_shared/ai.ts'
@@ -95,6 +96,11 @@ Deno.serve(async (req) => {
     }
     const { data: classroom, error: classError } = await supabase.from('sessions').select('level_framework, level_code, teaching_language').eq('id', sessionId).single()
     if (classError) throw classError
+    if (input.textbookLessonKey !== undefined) {
+      const result = await verifyTextbookLesson(input.textbookLessonKey, textbookBody(text), classroom)
+      if ('error' in result) return jsonResponse({ message: result.error }, result.status)
+      return jsonResponse({ mode: 'zhuyin', annotationText: result.annotationText, words: [] })
+    }
     if (classroom.teaching_language === 'ja') {
       const result = await callAiJson(JAPANESE_READINGS, { text }, wordSchema, null, 'realtime')
       if (result.status !== 'success') throw new Error('読み方を生成できませんでした。')

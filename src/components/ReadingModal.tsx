@@ -1,3 +1,4 @@
+import textbookSources from '../../data/guoyu/textbook-lesson-sources.json'
 import { readingEvidenceSentences } from '../../supabase/functions/_shared/reading-evidence'
 import { guoyuSchoolAnnotationScope } from '../../supabase/functions/_shared/guoyu-school-readings'
 import { READ_WRITE_TITLE, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
@@ -90,6 +91,10 @@ const FOCUS = [
 export function ReadingModal({ open, sessionId, presenterToken, screenshotId, capture, annotation = 'none', framework, levelCode, allowEvidence = false, teachingLanguage = 'zh-tw', onClose, onDispatched }: Props) {
   const t = usePresenterText()
   const [sourceText, setSourceText] = useState('')
+  const [textbookLessonKey, setTextbookLessonKey] = useState('')
+  const textbookOptions = allowEvidence && guoyuSchoolAnnotationScope(framework, levelCode)
+    ? textbookSources.filter((item) => item.level === levelCode) : []
+  const textbook = textbookOptions.find((item) => item.key === textbookLessonKey)
   const [direction, setDirection] = useState('')
   const [evidence, setEvidence] = useState(false)
   const [useOriginalPrompt, setUseOriginalPrompt] = useState(false)
@@ -127,6 +132,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
     if (!open) return
     const saved = readSettings()
     setSourceText('')
+    setTextbookLessonKey('')
     setDirection('')
     setEvidence(false)
     setUseOriginalPrompt(false)
@@ -171,7 +177,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
       setError('請貼上原文並填寫題目。')
       return
     }
-    if (verbatim && !sourceText.trim()) {
+    if ((verbatim || textbook) && !sourceText.trim()) {
       setError(t('readingNeedsText'))
       return
     }
@@ -188,6 +194,15 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
       // the text now and the voice a moment later.
       let clipId: string | null = null
       const supabase = requireSupabase()
+      if (textbook && withAudio && !evidence) {
+        setStatus(t('readingSpeaking'))
+        const { data: audio, error: audioError } = await supabase.functions.invoke('synthesize-listening', {
+          body: { sessionId, presenterToken, transcript: sourceText.trim(), kind: 'passage', textbookLessonKey: textbook.key },
+        })
+        if (audioError) throw new Error(await edgeFunctionErrorMessage(audioError, t('readingAudioFailed')))
+        clipId = audio?.clip?.id || null
+        if (!clipId) throw new Error(t('readingAudioFailed'))
+      }
 
       // The capture goes to storage first and travels as an id, the same way
       // every other screenshot in the app does — a megabyte of base64 in the
@@ -237,6 +252,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
           verbatim,
           accent,
           clipId,
+          ...(textbook ? { textbookLessonKey: textbook.key, withTextbookAudio: withAudio && !evidence } : {}),
         },
       })
       // The SDK's own message is the same sentence for every failure, with
@@ -257,7 +273,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
       // meant a failed clip also cost the class their 注音.
       const warnings: string[] = []
 
-      if (!evidence && withAudio && written?.body) {
+      if (!textbook && !evidence && withAudio && written?.body) {
         // Read aloud after the fact rather than before: the passage the class
         // hears has to be the passage they were given, and until it is written
         // there is nothing to read.
@@ -288,7 +304,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
 
       const schoolScope = allowEvidence ? guoyuSchoolAnnotationScope(framework, levelCode) : null
       const annotationMode = schoolScope ? 'zhuyin' : annotation
-      if (written?.body && (annotationMode === 'zhuyin' || annotationMode === 'pinyin' || annotationMode === 'furigana')) {
+      if (!textbook && written?.body && (annotationMode === 'zhuyin' || annotationMode === 'pinyin' || annotationMode === 'furigana')) {
         setStatus(t('readingAnnotating'))
         try {
           const marked = (annotationMode === 'furigana' && written.words?.length) || (annotationMode === 'pinyin' && reusableReadingWords(written.body, written.words))
@@ -354,6 +370,22 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
           </div>
         )}
 
+        {textbookOptions.length > 0 && <div className="reading-field">
+          <label className="reading-field">
+            課本版本與課次
+            <select value={textbook?.key ?? ''} disabled={busy} onChange={(event) => { setTextbookLessonKey(event.target.value); setError('') }}>
+              <option value="">自備教材</option>
+              {textbookOptions.map((item) => <option key={item.key} value={item.key}>
+                {item.year} 學年度第 {item.semester} 學期 · {item.publisher} · {item.book} · {item.title}
+              </option>)}
+            </select>
+          </label>
+          {textbook && <div className="muted">
+            <a href={textbook.source} target="_blank" rel="noreferrer">查本課{textbook.sourceKind}</a>
+            <p>{textbook.reviewed ? '請貼上本課校訂底本。' : '底本、注音與真人朗讀待校，完成後開放派送。'}</p>
+          </div>}
+        </div>}
+
         <label className="reading-field reading-field-major">
           {t('readingSource')}
           <textarea
@@ -382,7 +414,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
           </div>
         )}
 
-        {!evidence && <><label className="interaction-check reading-check">
+        {!evidence && !textbook && <><label className="interaction-check reading-check">
           <input checked={verbatim} type="checkbox" onChange={(event) => setVerbatim(event.target.checked)} />
           {t('readingVerbatim')}
         </label>
@@ -400,7 +432,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
         {/* 超綱: i+1 and i+2. Off by default, because a class is set to a level
             for a reason and stretching them is a decision, not a default. */}
         {evidence && <OriginalPromptOption checked={useOriginalPrompt} error={error} onChange={setUseOriginalPrompt} />}
-        {!evidence && !verbatim && (
+        {!evidence && !verbatim && !textbook && (
         <div className="reading-field">
           {t('readingStretch')}
           <div className="segmented-control">
@@ -477,7 +509,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
           <SpeakerHigh size={16} />{t('readingWithAudio')}
         </label>
 
-        {withAudio && (
+        {withAudio && !textbook && (
           <div className="segmented-control reading-accents">
             {accentChoices(framework === 'hsk' ? 'zh-cn' : teachingLanguage).map(({value, label}) => (
               <button
@@ -499,7 +531,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
         {passage && <p className="muted">{t('readingSent', { n: passage.vocabulary?.length || 0, g: passage.grammar?.length || 0 })}</p>}
 
         <div className="reading-modal-actions">
-          <button disabled={busy || !readyForEvidence} type="button" onClick={() => void dispatch()}>
+          <button disabled={busy || !readyForEvidence || Boolean(textbook && !textbook.reviewed)} type="button" onClick={() => void dispatch()}>
             {busy ? (status || t('readingWorking')) : t('readingSend')}
           </button>
           <button className="ghost-button" type="button" onClick={onClose}>{t('close')}</button>

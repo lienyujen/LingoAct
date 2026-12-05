@@ -1,5 +1,7 @@
 # 國語文課本字音來源對照
 
+新版逐冊、逐課來源與校訂狀態見[課本來源與校訂狀態](../data/guoyu/README.md)。下方保留初次來源抽查紀錄。
+
 | 資料來源 | 可核對欄位 | 適用範圍與狀態 |
 | --- | --- | --- |
 | [國教院 115 學年度國中小審定本清單](https://textbooks.naer.edu.tw/DownLoadFile.aspx?ASParam=TUZIRSs3NSUyNjglMjQlN2QlMWYlMDByJTA4JTA2ZSUxZSUwNSU3ZWIlN2UlMTAlMDBtJTFjJTA3cCUwYSUxYiUxY2l0YiU3ZSUwY2J0eGxyJTAyJTAwJTAwZiUxYiUwNQ%3D%3D) | 出版者、冊次、適用年級、審定執照、版次 | 用來識別版別。國語課本有南一、康軒、翰林等版本。 |

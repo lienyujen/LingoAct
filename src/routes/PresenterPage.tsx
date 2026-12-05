@@ -2476,6 +2476,14 @@ export function PresenterPage() {
       )}
       {writingProcessOpen && writingProcessRubric && <GuoyuWritingProcessModal
         rubric={writingProcessRubric}
+        onCapture={window.lingoActDesktop ? (direction, requestedCount, coaching) => {
+          setWritingProcessOpen(false)
+          void captureWindowsScreen('writing', 'question', {
+            type: 'custom_quiz', options: [], allowMultiple: false, promptText: '',
+            prepareSeconds: null, answerSeconds: null,
+            quizSettings: { direction, requestedCount, requestedType: 'writing', coaching },
+          })
+        } : undefined}
         presenterToken={getPresenterToken(sessionId) || ''}
         sessionId={sessionId}
         onClose={() => setWritingProcessOpen(false)}

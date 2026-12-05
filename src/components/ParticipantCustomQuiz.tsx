@@ -172,6 +172,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
                 notes={data.attempt.revision.notes}
                 original={data.attempt.composition}
                 revised={data.attempt.revision.zh_tw}
+                cleanVersionLabel={writingProcess || readWrite || (levelCode && /^(?:[gjh]\d|freshman|advanced)$/.test(levelCode)) ? 'AI 修訂全文' : undefined}
               />
             ) : (
               <>
@@ -256,7 +257,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
                 </fieldset>
               )}
               {initialParagraphs ? (
-                <GuoyuWritingParagraphs count={initialParagraphs} draft={paragraphDraft} disabled={busy || !acceptingAnswers}
+                <GuoyuWritingParagraphs count={initialParagraphs} hints={item.pair_prompts?.slice(1)} draft={paragraphDraft} disabled={busy || !acceptingAnswers}
                   onChange={draft => setTextAnswers(current => ({ ...current, [item.id]: draft }))} />
               ) : item.type === 'multiple_choice' ? (
                 <div className="quiz-choice-list">

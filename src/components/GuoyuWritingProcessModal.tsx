@@ -10,13 +10,15 @@ type Props = {
   sessionId: string
   presenterToken: string
   rubric: NonNullable<ReturnType<typeof guoyuWritingRubric>>
+  onCapture?: (task: string, count: number, coaching: boolean) => void
   onClose: () => void
   onDispatched: (id: string) => void
 }
 
-export function GuoyuWritingProcessModal({ sessionId, presenterToken, rubric, onClose, onDispatched }: Props) {
+export function GuoyuWritingProcessModal({ sessionId, presenterToken, rubric, onCapture, onClose, onDispatched }: Props) {
   const [task, setTask] = useState('')
   const [paragraphCount, setParagraphCount] = useState(3)
+  const [paragraphHints, setParagraphHints] = useState<string[]>([])
   const [preview, setPreview] = useState(false)
   const [coaching, setCoaching] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -27,7 +29,7 @@ export function GuoyuWritingProcessModal({ sessionId, presenterToken, rubric, on
     setError('')
     try {
       const { data, error: failure } = await requireSupabase().functions.invoke('presenter-action', {
-        body: { action: 'create_guoyu_writing_process', sessionId, presenterToken, task, paragraphCount, coaching },
+        body: { action: 'create_guoyu_writing_process', sessionId, presenterToken, task, paragraphCount, coaching, paragraphHints: Array.from({ length: paragraphCount }, (_, index) => paragraphHints[index] || '') },
       })
       if (failure) throw new Error(await edgeFunctionErrorMessage(failure, '寫作任務派送失敗。'))
       if (!data?.questionId) throw new Error('寫作任務派送失敗。')
@@ -51,9 +53,10 @@ export function GuoyuWritingProcessModal({ sessionId, presenterToken, rubric, on
           {preview ? <section aria-label="學生畫面預覽">
             <h3>學生畫面預覽</h3>
             <p className="quiz-written-back">{task.trim()}</p>
-            <GuoyuWritingParagraphs count={paragraphCount} />
+            <GuoyuWritingParagraphs count={paragraphCount} hints={paragraphHints} />
             {coaching && <p className="muted">學生寫完一段後，可以點「請教練看看」，也可直接交稿。</p>}
           </section> : <fieldset className="custom-quiz-item" disabled={busy}>
+            {onCapture && <button type="button" className="ghost-button" onClick={() => onCapture(task.trim(), paragraphCount, coaching)}>截圖派寫作</button>}
             <label>寫作指令<textarea required rows={4} maxLength={2000} value={task}
               placeholder="例如：寫一次你改變主意的經過。"
               onChange={event => setTask(event.target.value)} /></label>
@@ -71,6 +74,14 @@ export function GuoyuWritingProcessModal({ sessionId, presenterToken, rubric, on
             <label>起始段落數<select value={paragraphCount} onChange={event => setParagraphCount(Number(event.target.value))}>
               {Array.from({ length: MAX_STARTING_PARAGRAPHS }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 段</option>)}
             </select></label>
+            {Array.from({ length: paragraphCount }, (_, index) => (
+              <label key={index}>第 {index + 1} 段寫作提示（選填）
+                <input maxLength={250} value={paragraphHints[index] || ''} onChange={event => {
+                  const value = event.target.value
+                  setParagraphHints(current => Array.from({ length: paragraphCount }, (_, position) => position === index ? value : current[position] || ''))
+                }} />
+              </label>
+            ))}
             <label className="interaction-check"><input type="checkbox" checked={coaching} onChange={event => setCoaching(event.target.checked)} />啟用 AI 寫作引導</label>
           </fieldset>}
           {error && <p className="error" role="alert">{error}</p>}

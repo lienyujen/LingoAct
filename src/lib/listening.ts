@@ -170,6 +170,8 @@ export async function annotateReading(input: {
   // Request word-based 正詞法 for prose or isolated card headwords.
   granularity?: 'characters' | 'words'
   headwords?: boolean
+  schoolPassage?: boolean
+  vocabulary?: string[]
 }) {
   const { data, error } = await requireSupabase().functions.invoke('annotate-reading', { body: input })
   if (error) throw new Error(await edgeFunctionErrorMessage(error, '標音失敗。'))
@@ -226,7 +228,7 @@ export async function applyReadingAnnotation(input: {
   annotationWords?: ReadingWord[]
 }, t: PresenterT = presenterLookup('zh-TW')) {
   let fontBase64 = ''
-  if (input.mode === 'zhuyin') {
+  if (input.mode === 'zhuyin' && !input.annotationText.startsWith('{')) {
     const subset = window.lingoActDesktop?.subsetBopomofoFont
     if (!subset) throw new Error(t('desktopOnlySubset'))
     const result = await subset(input.annotationText)

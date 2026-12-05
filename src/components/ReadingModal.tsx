@@ -1,3 +1,5 @@
+import { readingEvidenceSentences } from '../../supabase/functions/_shared/reading-evidence'
+import { guoyuSchoolAnnotationScope } from '../../supabase/functions/_shared/guoyu-school-readings'
 import { READ_WRITE_TITLE, readWriteStage } from '../../supabase/functions/_shared/guoyu-read-write'
 import { GuoyuReadWriteEditor } from './GuoyuReadWriteEditor'
 import { OriginalPromptOption } from './OriginalPromptOption'
@@ -161,9 +163,11 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
     </div>
   )
 
+  const readyForEvidence = !evidence || Boolean(direction.trim() && readingEvidenceSentences(sourceText).length)
+
   async function dispatch() {
     if (busy) return
-    if (evidence && (!sourceText.trim() || !direction.trim())) {
+    if (!readyForEvidence) {
       setError('請貼上原文並填寫題目。')
       return
     }
@@ -282,17 +286,19 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
         }
       }
 
-      if (written?.body && (annotation === 'zhuyin' || annotation === 'pinyin' || annotation === 'furigana')) {
+      const schoolScope = allowEvidence ? guoyuSchoolAnnotationScope(framework, levelCode) : null
+      const annotationMode = schoolScope ? 'zhuyin' : annotation
+      if (written?.body && (annotationMode === 'zhuyin' || annotationMode === 'pinyin' || annotationMode === 'furigana')) {
         setStatus(t('readingAnnotating'))
         try {
-          const marked = (annotation === 'furigana' && written.words?.length) || (annotation === 'pinyin' && reusableReadingWords(written.body, written.words))
+          const marked = (annotationMode === 'furigana' && written.words?.length) || (annotationMode === 'pinyin' && reusableReadingWords(written.body, written.words))
             ? { annotationText: '', words: written.words }
-            : await annotateReading({ sessionId, presenterToken, text: written.body, mode: annotation, accent, granularity: annotation === 'furigana' || annotation === 'pinyin' ? 'words' : undefined })
+            : await annotateReading({ sessionId, presenterToken, text: written.body, mode: annotationMode, accent, granularity: annotationMode === 'furigana' || annotationMode === 'pinyin' ? 'words' : undefined, schoolPassage: Boolean(schoolScope), vocabulary: schoolScope === 'vocabulary' ? written.vocabulary?.map(({ word }) => word) : undefined })
           await applyReadingAnnotation({
             sessionId,
             presenterToken,
             questionId: writtenQuestionId,
-            mode: annotation,
+            mode: annotationMode,
             annotationText: marked.annotationText,
             annotationWords: marked.words,
           }, t)
@@ -365,6 +371,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
               <input checked={evidence} type="checkbox" onChange={(event) => setEvidence(event.target.checked)} />
               圈選原文證據
             </label>
+            {evidence && <p className="muted">貼上課文並填寫一個需要引用原文的問題。學生圈一句並寫理由，收件後可匿名比較兩則作答。若要讓學生跨段圈多句並接續寫作，請使用上方的讀寫題組。</p>}
             {evidence && <div className="segmented-control">
               {readingEvidenceExamples.map(({ label, prompt }) => (
                 <button key={label} type="button" onClick={() => { setSourceText(readingEvidenceText); setDirection(prompt) }}>
@@ -492,7 +499,7 @@ export function ReadingModal({ open, sessionId, presenterToken, screenshotId, ca
         {passage && <p className="muted">{t('readingSent', { n: passage.vocabulary?.length || 0, g: passage.grammar?.length || 0 })}</p>}
 
         <div className="reading-modal-actions">
-          <button disabled={busy} type="button" onClick={() => void dispatch()}>
+          <button disabled={busy || !readyForEvidence} type="button" onClick={() => void dispatch()}>
             {busy ? (status || t('readingWorking')) : t('readingSend')}
           </button>
           <button className="ghost-button" type="button" onClick={onClose}>{t('close')}</button>

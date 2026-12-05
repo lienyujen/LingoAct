@@ -1,3 +1,4 @@
+import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../../supabase/functions/_shared/guoyu-school-readings.ts'
 import { useReadingTranslation, type LearningCredentials } from '../lib/useReadingTranslation'
 import { uiText } from '../lib/uiText'
 import { chineseVocabularySegments } from '../../supabase/functions/_shared/chinese-word-matching.ts'
@@ -73,6 +74,9 @@ function perCharacter(passage: ReadingPassage): { glyphs: string[] | null; ruby:
   const text = passage.annotation_text || ''
   if (!text) return none
   const count = [...passage.body].length
+  if (guoyuSchoolAnnotationScope(passage.level_framework, passage.level_code)) {
+    return { glyphs: null, ruby: parseGuoyuSchoolAnnotation(text, passage.body) }
+  }
 
   if (passage.annotation === 'pinyin') {
     try {
@@ -255,7 +259,7 @@ export function ReadingPassageView({ passage: originalPassage, learningCredentia
   // where they would be the answer key.
   const [showGrammar, setShowGrammar] = useState(!locked)
   const [showWords, setShowWords] = useState(!locked)
-  const [showRuby, setShowRuby] = useState(false)
+  const [showRuby, setShowRuby] = useState(Boolean(guoyuSchoolAnnotationScope(originalPassage.level_framework, originalPassage.level_code)))
   const [selection, setOpen] = useState<Mark | null>(null)
   const [englishGloss, setEnglishGloss] = useState(false)
   const glossLocale = englishGlossOption && englishGloss ? 'en' : locale
@@ -283,7 +287,7 @@ export function ReadingPassageView({ passage: originalPassage, learningCredentia
   const readings = useMemo(() => perCharacter(passage), [passage])
   // 拼音 is written per word; 注音 is written per character and stays that way,
   // because that is how 注音 is written.
-  const byWord = useMemo(() => passage.annotation === 'zhuyin' || (['jf', 'kana', 'jlpt'].includes(passage.level_framework || '') && passage.annotation !== 'furigana') ? null : wordReadings(passage), [passage])
+  const byWord = useMemo(() => guoyuSchoolAnnotationScope(passage.level_framework, passage.level_code) || passage.annotation === 'zhuyin' || (['jf', 'kana', 'jlpt'].includes(passage.level_framework || '') && passage.annotation !== 'furigana') ? null : wordReadings(passage), [passage])
   const glyphs = useMemo(() => byOffset(passage.body, readings.glyphs), [passage.body, readings.glyphs])
   const ruby = useMemo(() => byOffset(passage.body, readings.ruby), [passage.body, readings.ruby])
   const hasReadings = Boolean(glyphs || ruby)
@@ -402,7 +406,7 @@ export function ReadingPassageView({ passage: originalPassage, learningCredentia
               type="button"
               onClick={() => setShowRuby((current) => !current)}
             >
-              {passage.annotation === 'furigana' || ['jf', 'kana', 'jlpt'].includes(passage.level_framework || '') ? uiText('振假名') : participantText(locale, readings.glyphs ? 'readingZhuyin' : 'readingPinyin')}
+              {passage.annotation === 'furigana' || ['jf', 'kana', 'jlpt'].includes(passage.level_framework || '') ? uiText('振假名') : participantText(locale, passage.annotation === 'zhuyin' ? 'readingZhuyin' : 'readingPinyin')}
             </button>
           )}
           {player}

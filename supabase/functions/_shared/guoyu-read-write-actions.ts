@@ -73,7 +73,7 @@ export async function guoyuReadWrite(db: Db, sessionId: string, input: Record<st
       : []
     if (result.status !== 'success' || !clean(task?.reading, 500) || !clean(task?.writing, 1000) ||
       !clean(task?.guide, 2000) || (evidence.length < minEvidence || evidence.length > maxEvidence) || new Set(evidence).size !== evidence.length || !evidence.every(Boolean)) {
-      return jsonResponse({ message: '題組草稿的原文依據有誤，請重新生成。' }, 422)
+      return jsonResponse({ message: 'AI 草稿未能配出指定句數的佐證。可按「手動出題」填寫題目，或調整範圍和句數後再試。' }, 422)
     }
     return jsonResponse({ task: { reading: task.reading.replace(/請請/gu, '請'), writing: task.writing, guide: task.guide, evidence } })
   }

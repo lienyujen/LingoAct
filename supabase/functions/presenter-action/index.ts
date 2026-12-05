@@ -1,3 +1,4 @@
+import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../_shared/guoyu-school-readings.ts'
 import { createGuoyuWritingProcess } from '../_shared/guoyu-writing-process-action.ts'
 import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
 import { guoyuReadWrite } from '../_shared/guoyu-read-write-actions.ts'
@@ -1439,11 +1440,15 @@ Deno.serve(async (req) => {
       if (quiz?.graded !== false) return jsonResponse({ message: '這不是寫作教練，請用原本的評分。' }, 400)
 
       const promptById = new Map((items || []).map((item) => [item.id, item.prompt_text as string]))
+      const positionById = new Map((items || []).map((item) => [item.id, item.position as number]))
       const written = (answers || []).filter((answer) => (answer.answer_text || '').trim())
+        .sort((a, b) => (positionById.get(a.item_id) || 0) - (positionById.get(b.item_id) || 0))
       if (!written.length) return jsonResponse({ message: '這位學員沒有寫任何內容。' }, 400)
       const writingProcess = quiz.requested_type === GUOYU_WRITING_PROCESS
-      const finalWriting = (attempt.composition || '').trim()
-      const needsRevision = !writingProcess && Boolean(finalWriting)
+      const finalWriting = (attempt.composition || '').trim() || (
+        (writingProcess || quiz.requested_type === 'writing') ? written.map((answer) => answer.answer_text).join('\n\n') : ''
+      )
+      const needsRevision = Boolean(finalWriting)
       const { data: reviewedAttempt } = await supabase.from('quiz_attempts')
         .select('revision').eq('id', attemptId).maybeSingle()
       const revisionDone = !needsRevision || Boolean(reviewedAttempt?.revision)
@@ -1464,7 +1469,7 @@ Deno.serve(async (req) => {
             text: ((writingProcess && finalWriting ? finalWriting : answer.answer_text) || '').slice(0, 4000),
           })),
           feedbackSettings: await classFeedbackSettings(supabase, sessionId),
-          composition: writingProcess ? '' : finalWriting.slice(0, 12000),
+          composition: finalWriting.slice(0, 12000),
           trackId: classRow?.teaching_language ?? null,
           framework: classRow?.level_framework ?? null,
           levelCode: classRow?.level_code ?? null,
@@ -1495,6 +1500,7 @@ Deno.serve(async (req) => {
           // The corrected article, which the student's own page diffs against
           // what they wrote and shows marked up.
           revision: review.revision ? { zh_tw: review.revision.zhTw, notes: review.revision.notes } : null,
+          ...(finalWriting && !attempt.composition ? { composition: finalWriting.slice(0, 12000) } : {}),
         }).eq('id', attemptId)
       if (overallError) throw overallError
 
@@ -3109,16 +3115,19 @@ Deno.serve(async (req) => {
       const annotationText = typeof input.annotationText === 'string' ? input.annotationText : ''
       const fontBase64 = typeof input.fontBase64 === 'string' ? input.fontBase64 : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
-      if (annotation === 'zhuyin' && !fontBase64) {
-        return jsonResponse({ message: '注音標記需要一併提供字型子集。' }, 400)
-      }
-
       const { data: passageRow } = await supabase.from('reading_passages')
         .select('id, body').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
       if (!passageRow) return jsonResponse({ message: '找不到這篇文章。' }, 404)
 
+      const context = await sessionContext()
+      const schoolZhuyin = annotation === 'zhuyin' && context?.teaching_language === 'guoyu' &&
+        guoyuSchoolAnnotationScope(context.level_framework, context.level_code)
+      if (schoolZhuyin && !parseGuoyuSchoolAnnotation(annotationText, passageRow.body)) {
+        return jsonResponse({ message: '請先使用新版校訂課文注音。' }, 400)
+      }
       let fontUrl: string | null = null
-      if (annotation === 'zhuyin') {
+      if (annotation === 'zhuyin' && !schoolZhuyin) {
+        if (!fontBase64) return jsonResponse({ message: '注音標記需要一併提供字型子集。' }, 400)
         const bytes = Uint8Array.from(atob(fontBase64), (character) => character.charCodeAt(0))
         if (bytes.length > 2 * 1024 * 1024) {
           return jsonResponse({ message: '字型子集過大，請縮短文章。' }, 413)

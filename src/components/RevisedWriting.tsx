@@ -4,6 +4,7 @@ import { diffWriting, hasChanges } from '../lib/writingDiff'
 type Props = {
   original: string
   revised: string
+  cleanVersionLabel?: string
   notes?: Array<{ before: string; after: string; why: string }>
   // What the two colours mean, and what to say when nothing was changed. Given
   // as text rather than looked up here, because the student reads this in the
@@ -22,7 +23,7 @@ type Props = {
 // everything untouched left as plain text — so what a student sees first is how
 // much of it was already right. The runs come from a local diff, which is what
 // lets the untouched parts be shown as theirs without qualification.
-export function RevisedWriting({ original, revised, notes, labels }: Props) {
+export function RevisedWriting({ original, revised, notes, labels, cleanVersionLabel }: Props) {
   const runs = useMemo(() => diffWriting(original, revised), [original, revised])
   const changed = hasChanges(runs)
 
@@ -45,6 +46,10 @@ export function RevisedWriting({ original, revised, notes, labels }: Props) {
               : <del key={index}>{run.text}</del>
         ))}
       </p>
+      {cleanVersionLabel && <details className="writing-history">
+        <summary>{cleanVersionLabel}</summary>
+        <p className="revised-body">{revised}</p>
+      </details>}
       {notes && notes.length > 0 && (
         <div className="revised-notes">
           <h4>{labels.notesHeading}</h4>

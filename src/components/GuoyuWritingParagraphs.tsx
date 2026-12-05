@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Plus } from '@phosphor-icons/react'
 import { joinWritingParagraphs, MAX_WRITING_LENGTH, MAX_WRITING_PARAGRAPHS } from '../../supabase/functions/_shared/guoyu-writing-process'
 
-export function GuoyuWritingParagraphs({ count, draft = '', disabled = false, onChange }: {
+export function GuoyuWritingParagraphs({ count, draft = '', hints = [], disabled = false, onChange }: {
   count: number
   draft?: string
+  hints?: string[]
   disabled?: boolean
   onChange?: (draft: string) => void
 }) {
@@ -15,6 +16,7 @@ export function GuoyuWritingParagraphs({ count, draft = '', disabled = false, on
   const [limitReached, setLimitReached] = useState(false)
   return <div className="guoyu-writing-paragraphs">
     {paragraphs.map((paragraph, index) => <label key={index}>第 {index + 1} 段
+      {hints[index] && <span className="muted">{hints[index]}</span>}
       <textarea rows={3} value={paragraph} disabled={disabled} readOnly={!onChange}
         onChange={event => {
           const next = paragraphs.map((text, at) => at === index ? event.target.value : text)

@@ -609,6 +609,7 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
                     notes={attempt.revision.notes}
                     original={attempt.composition}
                     revised={attempt.revision.zh_tw}
+                    cleanVersionLabel={writingContext?.track === 'guoyu' ? 'AI 修訂全文' : undefined}
                   />
                 ) : <p>{attempt.composition}</p>}
               </div>

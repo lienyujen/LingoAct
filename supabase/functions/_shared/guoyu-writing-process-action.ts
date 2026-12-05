@@ -29,6 +29,9 @@ export async function createGuoyuWritingProcess(db: Db, sessionId: string, input
     return jsonResponse({ message: '請填寫寫作指令，並選擇有效的段落數。' }, 400)
   }
 
+  const hints = modern && Array.isArray(input.paragraphHints)
+    ? input.paragraphHints.slice(0, Number(paragraphCount)).map((hint) => field(hint, 250))
+    : []
   let direction = ''
   if (!modern) {
     const audience = field(input.audience, 100)
@@ -53,7 +56,7 @@ export async function createGuoyuWritingProcess(db: Db, sessionId: string, input
     })).error)
     check((await db.from('quiz_items').insert({
       id: crypto.randomUUID(), quiz_id: quizId, position: 1, type: 'short_answer', prompt_text: task, points: 100,
-      pair_prompts: modern ? [`paragraphs:${paragraphCount}`] : [],
+      pair_prompts: modern ? [`paragraphs:${paragraphCount}`, ...hints] : [],
     })).error)
     check((await db.rpc('publish_teaching_question', {
       target_session: sessionId, target_question: id, expected_current: session.current_question_id,

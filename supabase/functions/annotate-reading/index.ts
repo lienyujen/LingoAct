@@ -1,3 +1,4 @@
+import { guoyuSchoolAnnotationScope, guoyuSchoolReadings } from '../_shared/guoyu-school-readings.ts'
 import { annotateReadingChunks } from '../_shared/reading-annotation-chunks.ts'
 import { callAiJson, corsHeaders, errorDetail, jsonResponse } from '../_shared/ai.ts'
 import { getAdminClient, presenterAuthorized } from '../_shared/supabase.ts'
@@ -92,7 +93,7 @@ Deno.serve(async (req) => {
     if (!await presenterAuthorized(supabase, input, sessionId, presenterToken)) {
       return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
     }
-    const { data: classroom, error: classError } = await supabase.from('sessions').select('level_framework, teaching_language').eq('id', sessionId).single()
+    const { data: classroom, error: classError } = await supabase.from('sessions').select('level_framework, level_code, teaching_language').eq('id', sessionId).single()
     if (classError) throw classError
     if (classroom.teaching_language === 'ja') {
       const result = await callAiJson(JAPANESE_READINGS, { text }, wordSchema, null, 'realtime')
@@ -189,6 +190,20 @@ Deno.serve(async (req) => {
 
     const readingsBy = new Map<number, string[]>()
     for (const row of rows || []) readingsBy.set(row.codepoint, row.readings)
+
+    const scope = input.schoolPassage === true && classroom.teaching_language === 'guoyu'
+      ? guoyuSchoolAnnotationScope(classroom.level_framework, classroom.level_code) : null
+    if (scope) {
+      const vocabulary = Array.isArray(input.vocabulary)
+        ? input.vocabulary.filter((word: unknown): word is string => typeof word === 'string' && word.length > 0 && word.length <= 100).slice(0, 150)
+        : []
+      const { readings, unresolved } = guoyuSchoolReadings(text, scope === 'full' ? null : vocabulary, readingsBy)
+      if (unresolved.length) {
+        const samples = unresolved.slice(0, 6).map(({ character, at }) => `${character}（第 ${at + 1} 字）`).join('、')
+        return jsonResponse({ message: `這份課文仍有讀音待校訂：${samples}。` }, 422)
+      }
+      return jsonResponse({ mode: 'zhuyin', annotationText: JSON.stringify({ scheme: 'guoyu-school-zhuyin', readings }), words: [] })
+    }
 
     const unavailable = unavailableRegionalBopomofoReadings(text, accent, readingsBy)
     if (unavailable.length) {

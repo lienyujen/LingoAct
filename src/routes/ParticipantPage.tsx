@@ -1293,6 +1293,8 @@ export function ParticipantPage() {
         </section>
       )) : <ParticipantQuestionView
         answer={answer}
+        hotspotCredentials={participantId && participantToken ? { sessionId, participantId, participantToken } : undefined}
+        sessionActive={session?.status === 'active'}
         imageUrl={screenshot?.public_url || null}
         audioBusy={audioBusy}
         audioResponse={audioResponse}

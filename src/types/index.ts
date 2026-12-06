@@ -299,6 +299,7 @@ export type Question = {
   answer_seconds?: number | null
   // 圖上點選: how many points one student may drop. Null on every other type.
   max_pins?: number | null
+  hotspot_live?: boolean
   // 討論板. Which kinds of card the class may put up; empty is the plain
   // 派送畫面 this type grew out of. Null max means the ∞ option, which has to
   // mean it. revealed_at is when the class could see each other's cards.

@@ -1180,7 +1180,7 @@ export function PresenterPage() {
           promptSuffix: draft.promptSuffix,
           prepareSeconds: draft.prepareSeconds,
           answerSeconds: draft.answerSeconds,
-          maxPins,
+          maxPins, liveHotspot: type === 'hotspot',
           boardFormats,
           boardMaxPosts,
           boardSelfPaced,

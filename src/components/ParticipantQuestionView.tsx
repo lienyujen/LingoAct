@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { PaperPlaneTilt } from '@phosphor-icons/react'
 import { AudioRecorder } from './AudioRecorder'
 import { HotspotImage } from './HotspotImage'
+import { ParticipantLiveHotspot } from './ParticipantLiveHotspot'
 import { parsePins, serialisePins } from '../lib/hotspot'
 import { RubyText } from './RubyText'
 import { participantText } from '../lib/participantI18n'
@@ -24,9 +25,11 @@ type Props = {
   onSubmitAudio: (file: File, durationMs: number) => Promise<void>
   onDiscardAudio: () => Promise<void>
   locale?: ParticipantLocale
+  hotspotCredentials?: { sessionId: string; participantId: string; participantToken: string }
+  sessionActive?: boolean
 }
 
-export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy, audioResponse, onSubmit, onSubmitAudio, onDiscardAudio, locale = 'zh-TW' }: Props) {
+export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy, audioResponse, onSubmit, onSubmitAudio, onDiscardAudio, locale = 'zh-TW', hotspotCredentials, sessionActive }: Props) {
   const [pins, setPins] = useState<Array<{ x: number; y: number }>>([])
   const [textAnswer, setTextAnswer] = useState('')
   const [selectedOptions, setSelectedOptions] = useState<string[]>([])
@@ -36,6 +39,7 @@ export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy,
   const [showReading, setShowReading] = useState(true)
 
   useEffect(() => {
+    setPins([])
     setTextAnswer('')
     setSelectedOptions([])
     setShowReading(true)
@@ -108,9 +112,20 @@ export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy,
       {isAudioQuestion && (
         <AudioRecorder busy={audioBusy} locale={locale} question={question} response={audioResponse} onDiscard={onDiscardAudio} onSubmit={onSubmitAudio} />
       )}
-      {answer && question.type === 'hotspot' && <p className="success">{participantText(locale, 'answerSent')}</p>}
+      {answer && question.type === 'hotspot' && !question.hotspot_live && <p className="success">{participantText(locale, 'answerSent')}</p>}
       {answer && !isAudioQuestion && question.type !== 'hotspot' && <p className="success">{participantText(locale, 'submittedAnswer')}{answer.answer_values?.map(displayAnswer).join(listSeparator(locale)) || (answer.answer_value ? displayAnswer(answer.answer_value) : answer.answer_text)}</p>}
-      {question.type === 'hotspot' && imageUrl && (
+      {question.type === 'hotspot' && question.hotspot_live && imageUrl && hotspotCredentials && (
+        <ParticipantLiveHotspot
+          {...hotspotCredentials}
+          key={question.id}
+          active={acceptingAnswers && Boolean(sessionActive)}
+          imageUrl={imageUrl}
+          limit={question.max_pins || 1}
+          locale={locale}
+          questionId={question.id}
+        />
+      )}
+      {question.type === 'hotspot' && !question.hotspot_live && imageUrl && (
         <div className="participant-hotspot">
           <HotspotImage
             alt={participantText(locale, 'imageAlt')}

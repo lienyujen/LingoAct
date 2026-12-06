@@ -15,7 +15,8 @@ test('NCACLS keeps Traditional teaching with every requested student guidance la
  const config = load('src/lib/appProfiles.ts')
  const brand = load('src/lib/brand.ts', {'./appProfiles': config})
  const generated = load('src/lib/participantLocales.generated.ts')
- const catalog = load('src/lib/participantI18n.ts', {'./japaneseLocales':{japaneseParticipant:{}},'./participantLocales.generated':generated,'./scLocales.generated':{scParticipantMessages:{}}})
+ const catalogPath = 'src/lib/participantI18n.ts'
+ const catalog = load(catalogPath, {'./japaneseLocales':{japaneseParticipant:{}},'./participantLocales.generated':generated,'./scLocales.generated':{scParticipantMessages:{}}})
  assert.equal(config.APP_PROFILE.defaultTrack, 'huayu')
  assert.equal(config.profileAllowsTrack('putonghua'), false)
  assert.deepEqual(brand.guidanceLocalesForBrand(catalog.GUIDANCE_LOCALES, brand.brandFromSearch(new URLSearchParams('b=ncacls'))).map(item => item.code), ['zh-TW','en','es','vi','th','id','ja','ko','my'])
@@ -26,7 +27,12 @@ test('NCACLS keeps Traditional teaching with every requested student guidance la
   assert.ok(translation.length > 0)
   assert.deepEqual(placeholders(translation),placeholders(english),key)
  }
- assert.equal(Object.keys(generated.generatedLocales.my).length,316)
+ // Furigana controls belong to Japanese teaching. New shared guidance copy
+ // should still be present in Burmese, regardless of the size of the catalog.
+ const source = readFileSync(new URL('../' + catalogPath, import.meta.url), 'utf8')
+ const { en } = new Function('return (' + source.split('const messages = ')[1].split(' as const')[0] + ')')()
+ const sharedKeys = Object.keys(en).filter(key => !['listeningHideFurigana', 'listeningShowFurigana'].includes(key))
+ assert.deepEqual(Object.keys(generated.generatedLocales.my).sort(), sharedKeys.sort())
  assert.match(catalog.participantText('my','language'), /[\u1000-\u109f]/)
  const font = load('src/lib/classChineseFont.ts')
  assert.equal(font.classChineseFont({system_language:'zh-TW',guidance_language:'my'}),'tc')

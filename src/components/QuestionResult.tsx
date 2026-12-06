@@ -10,6 +10,7 @@ import { TimingRow } from './TimingRow'
 import { boardAction, loadBoard } from '../lib/boardData'
 import type { BoardSnapshot } from '../lib/boardData'
 import type { BoardPostKind } from '../types'
+import { HotspotReview } from './HotspotReview'
 import { HotspotImage } from './HotspotImage'
 import { parsePins, pinColor, pinLabel } from '../lib/hotspot'
 import { useEffect, useMemo, useState } from 'react'
@@ -90,7 +91,7 @@ function QuestionStatusActions({
   // Only the question the class is on can be stopped or reopened; an older one
   // in the history is a record, not a control.
   const stoppable = isCurrentQuestion && question.status === 'active'
-  const resumable = isCurrentQuestion && question.status === 'stopped'
+  const resumable = isCurrentQuestion && question.status === 'stopped' && !question.hotspot_live
 
   async function toggleAnswering() {
     setToggling(true)
@@ -609,13 +610,12 @@ function HotspotResults(props: Props & { question: Question }) {
       {expanded && screenshotUrl && createPortal(
         <div className="custom-quiz-review-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setExpanded(false) }}>
           <section aria-label={t('hotspotEnlarge')} aria-modal="true" className="hotspot-review-modal" role="dialog">
-            <header>
-              <h2>{question.prompt_text || question.title}</h2>
-              <button aria-label={t('close')} className="icon-button" title={t('close')} type="button" onClick={() => setExpanded(false)}><X size={22} /></button>
-            </header>
-            <div className="hotspot-review-stage">
-              <HotspotImage alt={t('hotspotEnlarge')} imageUrl={screenshotUrl} pins={pins} />
-            </div>
+            <HotspotReview
+              anonymousEnabled={anonymousEnabled}
+              onClose={() => setExpanded(false)}
+              questionId={question.id}
+              sessionId={question.session_id}
+            />
           </section>
         </div>,
         document.body,

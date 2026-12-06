@@ -7,7 +7,7 @@ import { createSerializedReload } from '../lib/serializedReload'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { CheckCircle, ClipboardText, Hand, HandPointing, Plus, SortDescending, UserMinus, Users, X } from '@phosphor-icons/react'
+import { CheckCircle, ClipboardText, Hand, HandPointing, Network, Plus, SortDescending, UserMinus, Users, X } from '@phosphor-icons/react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RosterManager } from '../components/RosterManager'
 import { getPresenterCredential } from '../lib/presenterAuth'
@@ -418,7 +418,16 @@ export function RosterPage() {
       <header className="roster-heading">
         <h1><Users size={17} />{t('rosterTitle')}</h1>
         <span className="roster-heading-actions">
-          <button type="button" className="ghost-button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(open => !open)}>{groupText(locale, "分組")}</button>
+          <button
+            aria-expanded={groupsOpen}
+            aria-label={groupText(locale, "手動分組")}
+            className="icon-button ghost-button"
+            title={groupText(locale, "手動分組")}
+            type="button"
+            onClick={() => setGroupsOpen(open => !open)}
+          >
+            <Network aria-hidden="true" size={18} />
+          </button>
           <button
             aria-label={t('rosterManageLabel')}
             className="icon-button ghost-button"

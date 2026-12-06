@@ -81,12 +81,14 @@ export function answerableQuestions(questions: Question[]) {
 // Chinese: a workbook half in one language reads worse than one wholly in it.
 export function participationRows(input: Input, t: PresenterT = presenterLookup('zh-TW')): ParticipationRow[] {
   const assignments = answerableQuestions(input.questions)
+  const liveHotspots = new Set(input.questions.filter(question => question.hotspot_live).map(question => question.id))
 
   // Being among the first to answer is the part of "keen" that a raw count
   // misses, so the earliest few on each question are noted.
   const quickByParticipant = new Map<string, number>()
   const byQuestion = new Map<string, Answer[]>()
   for (const answer of input.answers) {
+    if (liveHotspots.has(answer.question_id)) continue
     if (!byQuestion.has(answer.question_id)) byQuestion.set(answer.question_id, [])
     byQuestion.get(answer.question_id)?.push(answer)
   }
@@ -167,7 +169,9 @@ export function participationRows(input: Input, t: PresenterT = presenterLookup(
     const uploadScore = upload ? Math.round(upload.total / upload.count) : null
 
     let score = 0
-    score += answeredQuestionIds.size * 10
+    // A live hotspot is scored by the teacher's areas. Its archived pins
+    // still belong in the participation record.
+    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id)).length * 10
     score += correctCount * 5
     score += quickCount * 5
     score += buzzerWins * 5

@@ -1,4 +1,6 @@
 import { storedTextbookLessonKey, textbookBody, verifyTextbookLesson } from '../_shared/guoyu-textbook-review.ts'
+import { hotspotAreas, hotspotHits } from '../_shared/hotspot-scoring.ts'
+import type { HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../_shared/guoyu-school-readings.ts'
 import { createGuoyuWritingProcess } from '../_shared/guoyu-writing-process-action.ts'
 import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
@@ -2260,7 +2262,7 @@ Deno.serve(async (req) => {
       const { data: latest, error: latestError } = await supabase
         .from('participant_points')
         .select('id')
-        .eq('session_id', sessionId).eq('participant_id', participantId)
+        .eq('session_id', sessionId).eq('participant_id', participantId).is('hotspot_question_id', null)
         .order('created_at', { ascending: false })
         .limit(1).maybeSingle()
       if (latestError) throw latestError
@@ -2437,25 +2439,85 @@ Deno.serve(async (req) => {
       return jsonResponse({ post: data })
     }
 
-    if (action === 'get_hotspot_result') {
+    if (['get_hotspot_result', 'lock_hotspot_pins', 'preview_hotspot_score', 'confirm_hotspot_score'].includes(action)) {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase
         .from('questions')
-        .select('id, type, title, prompt_text, max_pins, screenshot_id')
+        .select('id, type, title, prompt_text, max_pins, screenshot_id, status, hotspot_live')
         .eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'hotspot') return jsonResponse({ message: '這一題不是圖上點選。' }, 404)
+      if (action !== 'get_hotspot_result' && !question.hotspot_live) return jsonResponse({ message: 'This hotspot predates live pins.' }, 409)
+      if (action === 'lock_hotspot_pins') {
+        const { error } = await supabase.from('questions')
+          .update({ status: 'stopped', stopped_at: new Date().toISOString() })
+          .eq('id', questionId).eq('session_id', sessionId).eq('status', 'active')
+        if (error) throw error
+        return jsonResponse({ ok: true })
+      }
 
-      const [{ data: answers, error: answerError }, { data: shot }] = await Promise.all([
-        supabase.from('answers').select('participant_id, participant_name, answer_values')
-          .eq('question_id', questionId).eq('session_id', sessionId).order('submitted_at'),
+      if (action !== 'get_hotspot_result' && question.status !== 'stopped') {
+        return jsonResponse({ message: 'Lock the pins before scoring.' }, 409)
+      }
+
+      type ResponsePins = { participant_id: string; participant_name: string; answer_values: string[] | null }
+      const showingDrafts = question.hotspot_live && question.status === 'active'
+      const answers: ResponsePins[] = []
+      for (let offset = 0;; offset += 500) {
+        if (showingDrafts) {
+          const { data, error } = await supabase.from('hotspot_pins')
+            .select('participant_id, positions, participants!inner(name)')
+            .eq('question_id', questionId).is('participants.removed_at', null)
+            .order('participant_id').range(offset, offset + 499)
+          if (error) throw error
+          for (const draft of data) {
+            const person = draft.participants as unknown as { name: string }
+            if (draft.positions.length) answers.push({
+              participant_id: draft.participant_id, participant_name: person.name, answer_values: draft.positions,
+            })
+          }
+          if (data.length < 500) break
+        } else {
+          const { data, error } = await supabase.from('answers').select('participant_id, participant_name, answer_values')
+            .eq('question_id', questionId).eq('session_id', sessionId).order('participant_id').range(offset, offset + 499)
+          if (error) throw error
+          answers.push(...data)
+          if (data.length < 500) break
+        }
+      }
+
+      const scoresFor = (areas: HotspotArea[]) => answers.map(answer => ({
+        participant_id: answer.participant_id,
+        hits: hotspotHits(answer.answer_values || [], areas),
+      }))
+
+      if (action === 'preview_hotspot_score' || action === 'confirm_hotspot_score') {
+        const areas = hotspotAreas(input.areas, question.max_pins || 1)
+        if (!areas) return jsonResponse({ message: 'Invalid scoring areas.' }, 400)
+        const scores = scoresFor(areas)
+        if (action === 'preview_hotspot_score') return jsonResponse({ scores })
+        const { data: confirmed, error } = await supabase.rpc('confirm_hotspot_score', {
+          target_session: sessionId, target_question: questionId, areas, awards: scores.filter(row => row.hits > 0),
+        })
+        if (error) throw error
+        return jsonResponse({ confirmed })
+      }
+
+      const [{ data: shot, error: shotError }, { data: scorecard, error: scoreError }] = await Promise.all([
         question.screenshot_id
           ? supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()
-          : Promise.resolve({ data: null }),
+          : Promise.resolve({ data: null, error: null }),
+        question.hotspot_live && question.status === 'stopped'
+          ? supabase.from('hotspot_scorecards').select('areas').eq('question_id', questionId).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
       ])
-      if (answerError) throw answerError
-      return jsonResponse({ question, answers: answers || [], imageUrl: shot?.public_url || null })
+      if (shotError) throw shotError
+      if (scoreError) throw scoreError
+      return jsonResponse({
+        question, answers, imageUrl: shot?.public_url || null,
+        scorecard: scorecard ? { areas: scorecard.areas, scores: scoresFor(scorecard.areas) } : null,
+      })
     }
 
     if (action === 'create_question') {
@@ -2499,7 +2561,7 @@ Deno.serve(async (req) => {
       const answerSeconds = timedTypes.has(type) ? timingSeconds(input.answerSeconds, spokenTypes.has(type) ? MAX_RECORDING_SECONDS : 600) : null
       // How many points one student may drop. Only 圖上點選 reads it, so every
       // other type stores null rather than a number nothing will ever honour.
-      const maxPins = type === 'hotspot' ? Math.min(10, Math.max(1, Number(input.maxPins) || 1)) : null
+      const maxPins = type === 'hotspot' ? Math.min(10, Math.max(1, Math.trunc(Number(input.maxPins)) || 1)) : null
       // A 討論板 is the dispatch screen with replies switched on, so it is the
       // only type that reads these. An empty format list would be a board
       // nobody can post to, which is just a dispatched screen — the editor
@@ -2654,6 +2716,7 @@ Deno.serve(async (req) => {
           prepare_seconds: prepareSeconds,
           answer_seconds: answerSeconds,
           max_pins: maxPins,
+          ...(type === 'hotspot' && input.liveHotspot === true ? { hotspot_live: true } : {}),
           board_formats: boardFormats,
           board_max_posts: boardMaxPosts,
           board_revealed_at: boardRevealedAt,

@@ -62,6 +62,13 @@ export const presenterCopy = {
   boardCapSome: ' · 每人最多 {n} 条', boardMakeSelfPaced: '独立作答',
   boardOnlyOwn: '学生目前只能看到自己发布的内容。',
   boardEnded: '讨论已结束。学生仍可查看全部内容并添加表情回应，但不能发布或回复。',
+  hotspotLock: '停止点选并锁定图钉',
+  hotspotLiveTally: '{people} 人已标记 · {pins} 个图钉',
+  hotspotAreaInstructions: '拖动框选加分区域（{used}/{limit}），每命中一个区域加 2 分。',
+  hotspotConfirm: '确认计入排行榜',
+  hotspotScoreSaved: '已计入排行榜',
+  hotspotAreas: '加分区域',
+  hotspotArea: '区域 {n}',
   hotspotNobody: '暂时无人作答。', hotspotSubmit: '提交标记', cloudFollowClass: '跟随当前活动',
   captureQuestionHint: '截图，开启课堂互动',
   drawingTypeHint: '学生可在截图上直接书写解题过程，也可取消背景图，在空白画布上作答。提交后，教师可以逐份放大查看，或使用 AI 批量批改。',
@@ -132,6 +139,8 @@ export const presenterCopy = {
 }
 
 export const participantCopy = {
+  pinsLiveInstructions: '最多放置 {n} 个图钉。拖动可移动，点击图钉可移除。',
+  pinsLive: '图钉会实时同步给老师。',
   learningReview: '学习回顾', attendee: '学生', sendFeedback: '发送问题或反馈',
   danmakuClosed: '老师暂时关闭了弹幕', boardClosed: '讨论已结束。仍可查看大家的内容并添加表情回应，但不能发布或回复。',
   boardCount: '已发布 {used} 条，最多可发布 {limit} 条', boardEmpty: '暂时没有内容。',

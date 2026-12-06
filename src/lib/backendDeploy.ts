@@ -189,9 +189,7 @@ async function verifyClassCanRead(ref: string, key: string) {
       `https://${ref}.supabase.co/rest/v1/${table}?select=*&limit=1`,
       { headers: { apikey: key, Authorization: `Bearer ${key}` } },
     )
-    // 200 is readable and so, for this purpose, is an empty table. Only a 404
-    // — PostgREST's answer for a relation the key cannot see — is a failure.
-    if (response.status === 404) missing.push(table)
+    if (!response.ok) missing.push(`${table} (HTTP ${response.status})`)
   }
   if (missing.length) {
     throw new Error(
@@ -218,6 +216,13 @@ export async function verifyBackend(ref: string, token: string) {
        (select count(*) from storage.buckets
           where id in ('lingoact-screenshots','lingoact-recordings','lingoact-files')) as buckets,
        (select count(*) from public.bopomofo_readings) as readings,
+       (select array(
+          select distinct app_table
+          from unnest(array['sessions', 'presenter_session_keys', 'participants', 'participant_session_keys']) app_table
+          cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE']) required_privilege
+          where not coalesce(has_table_privilege('service_role', to_regclass('public.' || app_table), required_privilege), false)
+          order by app_table
+       )) as missing_service_grants,
        (select count(*) from information_schema.columns
           where table_schema = 'public'
             and (table_name, column_name) in (
@@ -239,16 +244,20 @@ export async function verifyBackend(ref: string, token: string) {
   const first = (() => {
     try {
       const parsed = JSON.parse(body) as unknown
-      if (Array.isArray(parsed)) return parsed[0] as { tables?: number; buckets?: number; columns?: number; readings?: number }
+      if (Array.isArray(parsed)) return parsed[0] as { tables?: number; buckets?: number; columns?: number; readings?: number; missing_service_grants?: string[] }
       const wrapped = parsed as { rows?: unknown[]; result?: unknown[]; data?: unknown[] }
       const rows = wrapped.rows || wrapped.result || wrapped.data
-      return rows?.[0] as { tables?: number; buckets?: number; columns?: number; readings?: number } | undefined
+      return rows?.[0] as { tables?: number; buckets?: number; columns?: number; readings?: number; missing_service_grants?: string[] } | undefined
     } catch {
       return undefined
     }
   })()
 
   if (!first) throw new Error('無法讀取部署結果，請到 Supabase 後台確認資料表與 Storage 是否建立。')
+  if (!Array.isArray(first.missing_service_grants) || first.missing_service_grants.length) {
+    const tables = first.missing_service_grants?.join('、') || 'sessions'
+    throw new Error(`開課所需的後端資料表權限不足：${tables}。請更新 LingoAct 後重新執行自動部署。`)
+  }
   if (Number(first.tables) < 7) throw new Error(`資料表未建立完整（找到 ${first.tables ?? 0}/7），請重新執行部署。`)
   if (!(Number(first.readings) >= 18636)) {
     throw new Error(`注音讀音資料未建立完整（找到 ${first.readings ?? 0}/18636），請使用新版重新部署。`)

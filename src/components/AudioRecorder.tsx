@@ -1,3 +1,4 @@
+import { MandarinOralFeedback } from './MandarinOralFeedback'
 import { recordingLimitMs } from '../../supabase/functions/_shared/recording-limits'
 import { RecordingComparison } from './RecordingComparison'
 import { classroomMessage } from '../lib/classroomMessages'
@@ -161,15 +162,17 @@ export function AudioRecorder({ busy, question, response, onSubmit, onDiscard, l
                 <h3>{participantText(locale, 'personalAssessment')}</h3>
                 <p className="muted">{participantText(locale, 'detectedLanguage')}{analysis.detected_language}</p>
               </div>
-              <div className="audio-score"><strong>{analysis.score}</strong><span>{participantText(locale, 'points')}</span></div>
+              <div className="audio-score"><strong>{analysis.score}</strong><span>{analysis.text_type ? classroomMessage(locale, 'oralClassroomScore') : participantText(locale, 'points')}</span></div>
             </div>
             <p className="audio-feedback-summary">{analysis.summary}</p>
             <RecordingPlayer recording={response} locale={locale} student />
-            <div className="audio-analysis-grid">
-              <div><strong>{participantText(locale, 'relevance')}</strong><p>{analysis.relevance}</p></div>
-              <div><strong>{participantText(locale, 'clarity')}</strong><p>{analysis.clarity}</p></div>
-              <div><strong>{participantText(locale, 'completeness')}</strong><p>{analysis.completeness}</p></div>
-            </div>
+            {analysis.text_type ? <MandarinOralFeedback analysis={analysis} locale={locale} /> : (
+              <div className="audio-analysis-grid">
+                <div><strong>{participantText(locale, 'relevance')}</strong><p>{analysis.relevance}</p></div>
+                <div><strong>{participantText(locale, 'clarity')}</strong><p>{analysis.clarity}</p></div>
+                <div><strong>{participantText(locale, 'completeness')}</strong><p>{analysis.completeness}</p></div>
+              </div>
+            )}
             <div className="audio-feedback-section"><strong>{participantText(locale, 'doneWell')}</strong><ul>{analysis.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <div className="audio-feedback-section"><strong>{participantText(locale, 'nextStep')}</strong><ul>{analysis.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <details><summary>{participantText(locale, 'transcript')}</summary><p>{analysis.transcript || participantText(locale, 'noTranscript')}</p></details>

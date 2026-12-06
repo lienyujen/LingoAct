@@ -92,13 +92,13 @@ export type Participant = {
   hand_raised_at?: string | null
 }
 
-// Points the presenter gave out by hand. One row per award, so undoing a stray
-// tap removes the last one rather than recording a negative.
+// One row per manual award or per scored hotspot and student.
 export type ParticipantPoint = {
   id: string
   session_id: string
   participant_id: string
   points: number
+  hotspot_question_id?: string | null
   created_at: string
 }
 
@@ -351,6 +351,7 @@ export type AudioAnalysis = {
   relevance: string
   clarity: string
   completeness: string
+  text_type?: string
   strengths: string[]
   improvements: string[]
   limitations: string[]

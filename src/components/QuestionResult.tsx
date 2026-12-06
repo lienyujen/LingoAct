@@ -1,5 +1,6 @@
+import { MandarinOralFeedback } from './MandarinOralFeedback'
 import { ReadingEvidenceComparison } from './ReadingEvidence'
-import { activityNotice } from '../lib/classroomMessages'
+import { activityNotice, classroomMessage } from '../lib/classroomMessages'
 import { RecordingComparison } from './RecordingComparison'
 import { uiText } from '../lib/uiText'
 import { RecordingPlayer } from './RecordingPlayer'
@@ -912,18 +913,20 @@ export function QuestionResult(props: Props) {
                 <article className="audio-result-item" key={response.id}>
                   <div className="audio-result-heading">
                     <strong>{anonymousEnabled ? t('anonymousAnswer', { n: index + 1 }) : response.participant_name}</strong>
-                    {typeof response.score === 'number' && <span className="audio-result-score">{t('points', { n: response.score })}</span>}
+                    {typeof response.score === 'number' && <span className="audio-result-score">{result?.text_type && `${classroomMessage(locale, 'oralClassroomScore')} · `}{t('points', { n: response.score })}</span>}
                   </div>
                   <RecordingComparison response={response} locale={locale} />
                   <RecordingPlayer recording={response} locale={locale} />
                   {response.analysis_status === 'success' && result ? (
                     <>
                       <p className="audio-feedback-summary">{result.summary}</p>
-                      <div className="audio-analysis-grid">
-                        <div><strong>{t('audioRelevance')}</strong><p>{result.relevance}</p></div>
-                        <div><strong>{t('audioClarity')}</strong><p>{result.clarity}</p></div>
-                        <div><strong>{t('audioCompleteness')}</strong><p>{result.completeness}</p></div>
-                      </div>
+                      {result.text_type ? <MandarinOralFeedback analysis={result} locale={locale} /> : (
+                        <div className="audio-analysis-grid">
+                          <div><strong>{t('audioRelevance')}</strong><p>{result.relevance}</p></div>
+                          <div><strong>{t('audioClarity')}</strong><p>{result.clarity}</p></div>
+                          <div><strong>{t('audioCompleteness')}</strong><p>{result.completeness}</p></div>
+                        </div>
+                      )}
                       <div className="audio-feedback-section"><strong>{t('audioStrengths')}</strong><ul>{result.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <div className="audio-feedback-section"><strong>{t('audioImprovements')}</strong><ul>{result.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <details><summary>{t('seeTranscript')}</summary><p>{result.transcript || t('noSpeechFound')}</p></details>

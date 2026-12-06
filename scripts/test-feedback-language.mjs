@@ -75,3 +75,68 @@ test('file, oral and writing assessment requests carry Mainland policy and prese
   }
  } finally { globalThis.fetch=savedFetch;globalThis.Deno=savedDeno }
 })
+
+
+test('Mandarin oral responses use task-level OPI-informed observations in both feedback languages', async () => {
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
+ let request
+ globalThis.fetch = async (_url, options) => {
+  request = JSON.parse(options.body)
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }))
+ }
+ const audio = { promptText:'用兩句話說明你怎麼去學校。', screenshotUrl:null, audioBytes:new Uint8Array([1,2]), audioMimeType:'audio/wav' }
+ try {
+  for (const feedbackSettings of [tw, cn]) {
+   await analyzeAudioResponse({ ...audio, mode:'oral_response', feedbackSettings })
+   const prompt = request.systemInstruction.parts[0].text
+   const schema = request.generationConfig.responseFormat.text.schema
+   for (const label of ['任務功能', '可理解度', '情境與內容', '語篇型態']) assert.ok(prompt.includes(label))
+   assert.match(prompt, /不推定正式口試等級/)
+   assert.ok(schema.required.includes('text_type'))
+   assert.ok(schema.properties.translations.properties.en.required.includes('text_type'))
+  }
+  for (const [mode, feedbackSettings] of [['pronunciation',tw], ['oral_response',{ teaching_language:'guoyu' }], ['oral_response',{ teaching_language:'en' }]]) {
+   await analyzeAudioResponse({ ...audio, mode, feedbackSettings })
+   assert.doesNotMatch(request.systemInstruction.parts[0].text, /語篇型態/)
+   assert.equal(request.generationConfig.responseFormat.text.schema.properties.text_type, undefined)
+  }
+ } finally {
+  globalThis.fetch = savedFetch
+  globalThis.Deno = savedDeno
+ }
+})
+
+
+test('spoken Picture Talk reaches the Mandarin rubric with both the picture and recording', async () => {
+ const {readFileSync} = await import('node:fs')
+ const studio = readFileSync(new URL('../src/components/PictureStudioModal.tsx',import.meta.url),'utf8')
+ const presenter = readFileSync(new URL('../src/routes/PresenterPage.tsx',import.meta.url),'utf8')
+ assert.match(studio, /onDispatch\(picture\.file, \{\s*type: mode === 'spoken' \? 'oral_response' : 'short_answer'/)
+ assert.match(presenter, /onDispatch=\{uploadQuestionScreenshot\}/)
+
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
+ const picture = 'https://classroom.example/story.png'
+ let request
+ globalThis.fetch = async (url, options) => {
+  if (url === picture) return new Response(new Uint8Array([1, 2]), {headers:{'content-type':'image/png'}})
+  request = JSON.parse(options.body)
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"text_type":"用連貫的句子說故事。"}' }] } }] }))
+ }
+ try {
+  const result = await analyzeAudioResponse({
+   mode:'oral_response', promptText:'看圖說故事。', screenshotUrl:picture,
+   audioBytes:new Uint8Array([3, 4]), audioMimeType:'audio/wav', feedbackSettings:tw,
+  })
+  assert.equal(result.text_type,'用連貫的句子說故事。')
+  const [prompt, image, recording] = request.contents[0].parts
+  assert.equal(JSON.parse(prompt.text).presenter_question,'看圖說故事。')
+  assert.equal(image.inlineData.mimeType,'image/png')
+  assert.equal(recording.inlineData.mimeType,'audio/wav')
+  assert.ok(request.generationConfig.responseFormat.text.schema.required.includes('text_type'))
+ } finally {
+  globalThis.fetch = savedFetch
+  globalThis.Deno = savedDeno
+ }
+})

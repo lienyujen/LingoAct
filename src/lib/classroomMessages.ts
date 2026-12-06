@@ -1,4 +1,5 @@
 const en = {
+  oralTask: 'What you accomplished', oralIntelligibility: 'How clear it was', oralContext: 'Situation and content', oralTextType: 'How you connected your ideas', oralEvidenceLimits: 'What this recording can tell us', oralClassroomScore: 'Classroom task score',
   readingQuizFailed: 'The questions could not be generated. Read the passage, or ask your teacher to send the activity again.',
   secondAttempt: 'Record a second attempt', firstAttempt: 'First recording and feedback', attemptComparison: 'Compare attempts', attemptScore: 'Attempt {n}: {score}',
   playRecording: 'Play recording', loadingRecording: 'Loading audio…', retryPlayback: 'Reload audio',
@@ -13,6 +14,7 @@ const en = {
 const translations: Record<string, Partial<typeof en>> = {
   en,
   'zh-TW': {
+    oralTask: '任務功能', oralIntelligibility: '可理解度', oralContext: '情境與內容', oralTextType: '語篇型態', oralEvidenceLimits: '這段錄音能看出什麼', oralClassroomScore: '本題課堂分數',
     readingQuizFailed: '這篇的題目沒有生成成功，可以直接讀，或請老師重新派送。',
     secondAttempt: '再錄一次（保留第一次）', firstAttempt: '第一次錄音與評語', attemptComparison: '兩次成績比較', attemptScore: '第 {n} 次：{score} 分',
     playRecording: '播放錄音', loadingRecording: '載入錄音中…', retryPlayback: '重新載入錄音',
@@ -24,6 +26,7 @@ const translations: Record<string, Partial<typeof en>> = {
     reference: '參考答案', showNames: '顯示姓名', answerDetails: '逐題作答明細',
   },
   'zh-CN': {
+    oralTask: '任务功能', oralIntelligibility: '可理解度', oralContext: '情境与内容', oralTextType: '语篇类型', oralEvidenceLimits: '这段录音能看出什么', oralClassroomScore: '本题课堂分数',
     readingQuizFailed: '这篇文章的测验题生成失败。你可以先阅读文章，或请老师重新发送。',
     secondAttempt: '再录一次（保留第一次）', firstAttempt: '第一次录音与评语', attemptComparison: '两次成绩对比', attemptScore: '第 {n} 次：{score} 分',
     playRecording: '播放录音', loadingRecording: '正在加载录音…', retryPlayback: '重新加载录音',

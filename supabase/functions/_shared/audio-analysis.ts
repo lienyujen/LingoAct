@@ -24,19 +24,38 @@ const audioAnalysisCoreSchema = {
   ],
 }
 
-const audioAnalysisSchema = {
-  ...audioAnalysisCoreSchema,
-  properties: {
-    ...audioAnalysisCoreSchema.properties,
-    translations: {
-      type: 'object',
-      additionalProperties: false,
-      properties: { en: audioAnalysisCoreSchema },
-      required: ['en'],
+function audioAnalysisSchema(mandarinOral: boolean) {
+  const core = mandarinOral ? {
+    ...audioAnalysisCoreSchema,
+    properties: { ...audioAnalysisCoreSchema.properties, text_type: { type: 'string' } },
+    required: [...audioAnalysisCoreSchema.required, 'text_type'],
+  } : audioAnalysisCoreSchema
+  return {
+    ...core,
+    properties: {
+      ...core.properties,
+      translations: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { en: core },
+        required: ['en'],
+      },
     },
-  },
-  required: [...audioAnalysisCoreSchema.required, 'translations'],
+    required: [...core.required, 'translations'],
+  }
 }
+
+// The ACTFL 2024 speaking guidelines and OPI overview inform these classroom
+// observations. A single prompt supplies evidence about this task only.
+// https://www.actfl.org/assessments/postsecondary-assessments/opi
+const mandarinOralFeedback = [
+  '針對這一段華語錄音，先從題目辨認這次的交際目的，再用錄音中的具體證據分四項回饋，每項一至兩句。',
+  'completeness（任務功能）：說明學生實際做到了什麼，例如描述、敘述、提出理由或協商，以及這次任務還少了哪一步。',
+  'clarity（可理解度）：指出聽者能否理解主要意思，以及哪個用詞、句構、語序、聲調或停頓確實影響理解。能聽懂的地區口音可以接受。',
+  'relevance（情境與內容）：說明回答貼不貼題，以及信息與說話對象、場合及語氣是否合適。依照題目實際提供的情境評估。',
+  'text_type（語篇型態）：描述錄音中實際聽到的語言單位，例如片語、單句、連貫的句子或段落，並說明內容如何串起來。按這次的任務評估，不以長度本身給分。',
+  'strengths 引用能可靠聽出的具體用語或做法。improvements 提供一至兩個下一次能做到的小步驟，可給一個追問讓學生延伸原意。limitations 指出這一題未能觀察到的能力，並說明評語只反映這段錄音。整體分數只用於這一題的課堂表現；輸出限於本題的證據，不推定正式口試等級、其他情境下的能力或課程分級之間的對應。',
+].join('\n')
 
 function bytesToBase64(bytes: Uint8Array) {
   let binary = ''
@@ -94,9 +113,13 @@ export async function analyzeAudioResponse(input: {
   // that was never sent is how it ends up reporting that it cannot tell what
   // should have been read.
   const source = imagePart ? '題目文字與截圖' : '題目文字'
+  // Huayu can teach in either Chinese script. Scope the rubric to Mandarin
+  // learned as an additional language, since the server stores the teaching track.
+  const mandarinOral = input.mode === 'oral_response'
+    && ['huayu', 'putonghua'].includes(input.feedbackSettings?.teaching_language || '')
   const modeInstruction = input.mode === 'pronunciation'
     ? `這是發音正確度評測。應朗讀的內容就是${source}所指定的文字，請以它為準，再自動辨識錄音語言，評估讀音、流暢度、漏讀、誤讀與可理解度。relevance 請描述錄音與指定朗讀內容的一致性，completeness 請描述是否完整朗讀。`
-    : `這是口語回應評測。先從${source}判讀問題，再自動辨識錄音語言，評估回答與問題的關聯性、表達清楚度與內容完整度；不要把口音本身視為錯誤。`
+    : mandarinOral ? `先從${source}辨認題目。\n${mandarinOralFeedback}` : `這是口語回應評測。先從${source}判讀問題，再自動辨識錄音語言，評估回答與問題的關聯性、表達清楚度與內容完整度；不要把口音本身視為錯誤。`
 
   const response = await requestGemini(JSON.stringify({
       systemInstruction: {
@@ -121,7 +144,7 @@ export async function analyzeAudioResponse(input: {
       }],
       generationConfig: {
         thinkingConfig: geminiThinkingConfig('realtime'),
-        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema } },
+        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema(mandarinOral) } },
       },
     }), 'realtime', { primaryTimeoutMs: 25_000, fallbackTimeoutMs: 25_000 })
   const output = extractText(await response.json())

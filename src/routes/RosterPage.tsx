@@ -10,6 +10,7 @@ import { useParams } from 'react-router-dom'
 import { CheckCircle, ClipboardText, Hand, HandPointing, Network, Plus, SortDescending, UserMinus, Users, X } from '@phosphor-icons/react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RosterManager } from '../components/RosterManager'
+import { edgeFunctionErrorMessage } from '../lib/edgeError'
 import { getPresenterCredential } from '../lib/presenterAuth'
 import { isSupabaseConfigured, requireSupabase } from '../lib/supabase'
 import { useSessionPresence } from '../lib/useSessionPresence'
@@ -62,7 +63,8 @@ type RosterRow = {
   participation: ParticipationRow | null
   online: boolean
   onRoster: boolean
-  points: number
+  score: number
+  manualPoints: number
 }
 
 // Its own window so the presenter can keep the roster in view while working,
@@ -241,9 +243,12 @@ export function RosterPage() {
   }, [questions, session?.current_question_id])
 
   const pointsByParticipant = useMemo(() => {
-    const totals = new Map<string, number>()
+    const totals = new Map<string, { total: number; manual: number }>()
     for (const award of points) {
-      totals.set(award.participant_id, (totals.get(award.participant_id) || 0) + award.points)
+      const points = totals.get(award.participant_id) || { total: 0, manual: 0 }
+      points.total += award.points
+      if (!award.hotspot_question_id) points.manual += award.points
+      totals.set(award.participant_id, points)
     }
     return totals
   }, [points])
@@ -270,16 +275,20 @@ export function RosterPage() {
       unit: string,
       onRoster: boolean,
       key: string,
-    ): RosterRow => ({
-      key,
-      name,
-      studentNo,
-      unit,
-      participation,
-      online: online(participation?.participant.id || null),
-      onRoster,
-      points: participation ? pointsByParticipant.get(participation.participant.id) || 0 : 0,
-    })
+    ): RosterRow => {
+      const awards = pointsByParticipant.get(participation?.participant.id || '')
+      return {
+        key,
+        name,
+        studentNo,
+        unit,
+        participation,
+        online: online(participation?.participant.id || null),
+        onRoster,
+        score: (participation?.score || 0) + (awards?.total || 0),
+        manualPoints: awards?.manual || 0,
+      }
+    }
 
     if (!roster) {
       return computed.map((row) => toRow(row, row.participant.name, '', '', false, row.participant.id))
@@ -311,7 +320,7 @@ export function RosterPage() {
   }, [answers, boardPosts, events, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, t, uploadMarks])
 
   const sortedRows = useMemo(() => {
-    const scored = rows.some((row) => (row.participation?.score || 0) > 0)
+    const scored = rows.some(row => row.score > 0)
     return [...rows].sort((a, b) => {
       // A raised hand outranks every sort, because it is a question waiting to
       // be taken and a teacher scanning for one should never have to look past
@@ -334,7 +343,7 @@ export function RosterPage() {
       // Before anyone has done anything the scores are all zero and the order
       // would be arbitrary, so fall back to something stable and readable.
       if (!scored) return a.name.localeCompare(b.name, 'zh-Hant')
-      return (b.participation?.score || 0) - (a.participation?.score || 0)
+      return b.score - a.score
     })
   }, [rows, sort])
 
@@ -349,7 +358,7 @@ export function RosterPage() {
       const { data, error: callError } = await requireSupabase().functions.invoke('presenter-action', {
         body: { ...body, sessionId, presenterToken },
       })
-      if (callError) throw callError
+      if (callError) throw new Error(await edgeFunctionErrorMessage(callError, failure))
       if (data?.message && !data?.ok && !data?.point) throw new Error(data.message)
       setError('')
       return true
@@ -452,7 +461,7 @@ export function RosterPage() {
       {groupsOpen && session?.classroom_groups && (
         <ol className="classroom-group-ranks" aria-label={groupText(locale, "小組排行榜")}>
           {Array.from(groupStandings(session.classroom_groups, rows.flatMap(row => row.participation ? [{
-            id: row.participation.participant.id, score: row.participation.score + row.points,
+            id: row.participation.participant.id, score: row.score,
           }] : [])).values()).map(group => (
             <li key={group.id}>{group.rank}. {session.classroom_groups?.groups.find(item => item.id === group.id)?.name} · {group.average.toFixed(1)}</li>
           ))}
@@ -557,20 +566,20 @@ export function RosterPage() {
                         t('statMessages', { n: participation.messageCount }),
                         t('statBuzzes', { n: participation.quickCount }),
                         participation.uploadScore !== null ? t('statUploadScore', { n: participation.uploadScore }) : '',
-                        row.points > 0 ? t('statTeacherPoints', { n: row.points }) : '',
+                        row.manualPoints > 0 ? t('statTeacherPoints', { n: row.manualPoints }) : '',
                       ].filter(Boolean).join('．')}
                     >
-                      {participation.score + row.points}
+                      {row.score}
                     </span>
-                    {row.points > 0 && (
+                    {row.manualPoints > 0 && (
                       <button
                         className="roster-bonus"
                         disabled={busy}
-                        title={t('bonusHint', { n: row.points })}
+                        title={t('bonusHint', { n: row.manualPoints })}
                         type="button"
                         onClick={() => void revoke(participation.participant.id)}
                       >
-                        +{row.points}
+                        +{row.manualPoints}
                       </button>
                     )}
                     <button

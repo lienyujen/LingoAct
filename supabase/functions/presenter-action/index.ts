@@ -2265,7 +2265,9 @@ Deno.serve(async (req) => {
         .order('created_at', { ascending: false })
         .limit(1).maybeSingle()
       if (latestError) throw latestError
-      if (!latest) return jsonResponse({ message: '這位學員目前沒有加分紀錄。' }, 404)
+      // Older roster windows show hotspot points in their manual-undo button.
+      // That button can still be clicked when no manual award exists.
+      if (!latest) return jsonResponse({ ok: true, reverted: false })
       const { error: deleteError } = await supabase.from('participant_points').delete().eq('id', latest.id)
       if (deleteError) throw deleteError
       return jsonResponse({ ok: true })

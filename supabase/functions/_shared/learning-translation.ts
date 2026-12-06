@@ -190,7 +190,7 @@ export async function translateAudioFeedback(db: ReturnType<typeof getAdminClien
   if (!analysis || analysis.translations?.[key] || !demandTranslationLocales.has(locale)) return response
   if (locale === 'zh-TW' && /\p{Script=Han}/u.test(analysis.summary || '')) return response
   const sources: Record<string, TranslationSource> = {}
-  const fields = ['summary', 'relevance', 'clarity', 'completeness', 'strengths', 'improvements', 'limitations']
+  const fields = ['summary', 'relevance', 'clarity', 'completeness', 'strengths', 'improvements', 'limitations', ...(analysis.text_type ? ['text_type'] : [])]
   for (const field of fields) {
     const chinese = analysis[field], english = analysis.translations?.en?.[field]
     for (const [index, value] of (Array.isArray(chinese) ? chinese : [chinese]).entries()) {

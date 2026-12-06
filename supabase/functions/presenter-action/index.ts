@@ -1,3 +1,4 @@
+import { storedTextbookLessonKey, textbookBody, verifyTextbookLesson } from '../_shared/guoyu-textbook-review.ts'
 import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../_shared/guoyu-school-readings.ts'
 import { createGuoyuWritingProcess } from '../_shared/guoyu-writing-process-action.ts'
 import { GUOYU_WRITING_PROCESS } from '../_shared/guoyu-writing-process.ts'
@@ -3116,8 +3117,14 @@ Deno.serve(async (req) => {
       const fontBase64 = typeof input.fontBase64 === 'string' ? input.fontBase64 : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
       const { data: passageRow } = await supabase.from('reading_passages')
-        .select('id, body').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, body, annotation_text').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
       if (!passageRow) return jsonResponse({ message: '找不到這篇文章。' }, 404)
+      if (storedTextbookLessonKey(passageRow.annotation_text)) {
+        return jsonResponse({ message: '課本注音依本課校訂資料保留。' }, 409)
+      }
+      if (storedTextbookLessonKey(annotationText)) {
+        return jsonResponse({ message: '請使用課本模式派送本課校訂注音。' }, 400)
+      }
 
       const context = await sessionContext()
       const schoolZhuyin = annotation === 'zhuyin' && context?.teaching_language === 'guoyu' &&
@@ -3167,6 +3174,12 @@ Deno.serve(async (req) => {
       const clipId = typeof input.clipId === 'string' ? input.clipId : ''
       if (!validUuid(questionId) || !validUuid(clipId)) return jsonResponse({ message: '資料格式不正確。' }, 400)
 
+      const { data: passage, error: passageReadError } = await supabase.from('reading_passages')
+        .select('annotation_text').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
+      if (passageReadError) throw passageReadError
+      if (storedTextbookLessonKey(passage?.annotation_text)) {
+        return jsonResponse({ message: '請在派送時選用本課校訂音檔。' }, 409)
+      }
       const { data: clip } = await supabase.from('listening_clips')
         .select('karaoke_cues, transcript, voices').eq('id', clipId).eq('session_id', sessionId).maybeSingle()
       if (!clip) return jsonResponse({ message: '找不到這段語音。' }, 404)
@@ -3191,7 +3204,11 @@ Deno.serve(async (req) => {
     // wants to read it before the class does; the quiz over it, if asked for,
     // is built in the background the way every other generated quiz is.
     if (action === 'dispatch_reading') {
-      const sourceText = typeof input.sourceText === 'string' ? input.sourceText.trim().slice(0, 8000) : ''
+      const pasted = typeof input.sourceText === 'string' ? input.sourceText.trim() : ''
+      if (input.textbookLessonKey !== undefined && pasted.length > 8000) {
+        return jsonResponse({ message: '課文超過 8000 字，請核對課本範圍。' }, 400)
+      }
+      const sourceText = input.textbookLessonKey === undefined ? pasted.slice(0, 8000) : textbookBody(pasted)
       const direction = typeof input.direction === 'string' ? input.direction.trim().slice(0, 2000) : ''
       if (await sessionTrack() === 'guoyu' && isUnreviewedClassic(sourceText + '\n' + direction)) return jsonResponse({ message: CLASSICS_REVIEW_REQUIRED }, 409)
       const shareScreenshot = input.shareScreenshot === true
@@ -3206,8 +3223,16 @@ Deno.serve(async (req) => {
       if (evidencePrompt && (await sessionTrack() !== 'guoyu' || !sourceText)) {
         return jsonResponse({ message: '請在國語文場次貼上原文，並填寫圈選證據的題目。' }, 400)
       }
+      const { data: classRow, error: classError } = await supabase.from('sessions')
+        .select('teaching_language, guidance_language, level_framework, level_code, reading_annotation')
+        .eq('id', sessionId).maybeSingle()
+      if (classError) throw classError
+
+      const textbook = input.textbookLessonKey === undefined
+        ? null : await verifyTextbookLesson(input.textbookLessonKey, sourceText, classRow)
+      if (textbook && 'error' in textbook) return jsonResponse({ message: textbook.error }, textbook.status)
       const studentEvidencePrompt = await rewritePrompt('find evidence in the passage', evidencePrompt)
-      const verbatim = Boolean(evidencePrompt) || input.verbatim === true
+      const verbatim = Boolean(textbook || evidencePrompt) || input.verbatim === true
       const accent = ['american', 'british', 'standard_guoyu', 'putonghua', 'taiwanese'].includes(input.accent)
         ? input.accent as import('../_shared/speech-accent.ts').SpeechAccent
         : 'standard_guoyu'
@@ -3227,6 +3252,15 @@ Deno.serve(async (req) => {
         ? input.comprehension.filter((value: unknown): value is string => typeof value === 'string')
         : []
       const clipId = typeof input.clipId === 'string' && validUuid(input.clipId) ? input.clipId : null
+      if (textbook && (clipId || input.withTextbookAudio === true)) {
+        if (!clipId) return jsonResponse({ message: '請先載入本課校訂音檔。' }, 422)
+        const { data: audio, error: audioError } = await supabase.from('listening_clips')
+          .select('transcript, content_hash').eq('id', clipId).eq('session_id', sessionId).maybeSingle()
+        if (audioError) throw audioError
+        if (audio?.content_hash !== 'textbook-' + textbook.lesson.audio.sha256 || audio.transcript !== sourceText) {
+          return jsonResponse({ message: '本課朗讀須使用與校訂底本相符的音檔。' }, 422)
+        }
+      }
       const screenshotId = typeof input.screenshotId === 'string' && validUuid(input.screenshotId)
         ? input.screenshotId
         : null
@@ -3264,10 +3298,6 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { data: classRow } = await supabase.from('sessions')
-        .select('teaching_language, guidance_language, level_framework, level_code, reading_annotation')
-        .eq('id', sessionId).maybeSingle()
-
       // The languages the annotations have to exist in: the two that are always
       // hand-written in the app, plus whatever this class's students can pick.
       if (classRow && !usesLevelledPrompts(classRow.teaching_language)) {
@@ -3282,7 +3312,7 @@ Deno.serve(async (req) => {
       // Written by the teacher, kept as written. No annotations, because
       // working out which words are new is the rewrite call they just declined.
       const passage = verbatim
-        ? { title: direction || (classRow?.teaching_language === 'ja' ? '読解' : classRow?.teaching_language === 'en' ? 'Reading' : '閱讀'), body: sourceText, vocabulary: [], grammar: [] }
+        ? { title: textbook?.lesson.title || direction || (classRow?.teaching_language === 'ja' ? '読解' : classRow?.teaching_language === 'en' ? 'Reading' : '閱讀'), body: sourceText, vocabulary: [], grammar: [] }
         : await generateReadingPassage({
         source: sourceText,
         image,
@@ -3372,7 +3402,8 @@ Deno.serve(async (req) => {
         body: passage.body,
         source: screenshotId ? 'screenshot' : (sourceText ? 'pasted' : 'ai'),
         words: passage.words,
-        ...(classRow?.teaching_language === 'ja' ? { annotation: classRow.reading_annotation === 'none' ? 'none' : 'furigana' } : {}),
+        ...(textbook ? { annotation: 'zhuyin', annotation_text: textbook.annotationText }
+          : classRow?.teaching_language === 'ja' ? { annotation: classRow.reading_annotation === 'none' ? 'none' : 'furigana' } : {}),
         vocabulary: passage.vocabulary,
         grammar: passage.grammar,
         listening_clip_id: clipId,

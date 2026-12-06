@@ -1,3 +1,4 @@
+import { textbookBody, textbookSha256, verifyTextbookLesson } from '../_shared/guoyu-textbook-review.ts'
 import { approvedClassicalAudio } from '../_shared/guoyu-classics-library.ts'
 import { corsHeaders, errorDetail, jsonResponse } from '../_shared/ai.ts'
 import { getAdminClient, presenterAuthorized } from '../_shared/supabase.ts'
@@ -20,7 +21,8 @@ Deno.serve(async (req) => {
     const input = await req.json()
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
     const presenterToken = typeof input.presenterToken === 'string' ? input.presenterToken : ''
-    const transcript = typeof input.transcript === 'string' ? input.transcript.trim() : ''
+    const source = typeof input.transcript === 'string' ? input.transcript.trim() : ''
+    const transcript = input.textbookLessonKey === undefined ? source : textbookBody(source)
     const kind = KINDS.includes(input.kind) ? input.kind as ClipKind : 'passage'
     let language = (typeof input.language === 'string' ? input.language : 'zh-tw').toLowerCase()
     let accent: SpeechAccent | null = ['american', 'british', 'standard_guoyu', 'putonghua', 'taiwanese'].includes(input.accent)
@@ -48,14 +50,22 @@ Deno.serve(async (req) => {
     if (!await presenterAuthorized(supabase, input, sessionId, presenterToken)) {
       return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
     }
-    const { data: classroom, error: classError } = await supabase.from('sessions').select('level_framework, teaching_language').eq('id', sessionId).single()
+    const { data: classroom, error: classError } = await supabase.from('sessions').select('level_framework, level_code, teaching_language').eq('id', sessionId).single()
     if (classError) throw classError
     if (classroom.level_framework === 'hsk') { language = 'zh-cn'; accent = 'putonghua'; script = 'simplified' }
 
     if (classroom.teaching_language === 'en') { language = 'en'; accent = speechAccent('en', accent); script = null }
     if (classroom.teaching_language === 'ja') { language = 'ja'; accent = speechAccent('ja', null); script = null }
 
-    const approved = classroom.teaching_language === 'guoyu' && kind === 'passage' ? approvedClassicalAudio(transcript) : null
+    const textbook = input.textbookLessonKey === undefined
+      ? null : await verifyTextbookLesson(input.textbookLessonKey, transcript, classroom)
+    if (textbook && 'error' in textbook) return jsonResponse({ message: textbook.error }, textbook.status)
+    if (textbook && (kind !== 'passage' || input.realignClipId)) {
+      return jsonResponse({ message: '課本朗讀須使用本課校訂音檔。' }, 400)
+    }
+    const approved = textbook
+      ? { ...textbook.lesson.audio, transcript, voice: 'human', hash: 'textbook-' + textbook.lesson.audio.sha256 }
+      : classroom.teaching_language === 'guoyu' && kind === 'passage' ? approvedClassicalAudio(transcript) : null
     if (input.approvedOnly && !approved) return jsonResponse({ message: '找不到與全文相符的校訂音檔。' }, 404)
     if (approved && !input.realignClipId) {
       const { data: existing, error: readError } = await supabase.from('listening_clips').select('*')
@@ -63,11 +73,20 @@ Deno.serve(async (req) => {
       if (readError) throw readError
       if (existing) return jsonResponse({ clip: existing, reused: true, approvedAudio: true })
 
-      const base = Deno.env.get('LINGOACT_CLASSICS_ASSET_BASE') || 'https://lingo.ehuayu.org/guoyu-classics/'
+      const base = textbook
+        ? Deno.env.get('LINGOACT_TEXTBOOK_AUDIO_BASE') || 'https://lingo.ehuayu.org/guoyu-textbooks/'
+        : Deno.env.get('LINGOACT_CLASSICS_ASSET_BASE') || 'https://lingo.ehuayu.org/guoyu-classics/'
       const url = new URL(approved.file, base.endsWith('/') ? base : base + '/')
-      const asset = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) })
+      const asset = await fetch(url, { method: textbook ? 'GET' : 'HEAD', signal: AbortSignal.timeout(5000) })
       if (!asset.ok || !asset.headers.get('content-type')?.startsWith('audio/')) {
         return jsonResponse({ message: '校訂音檔尚未上線，請稍後再試。' }, 503)
+      }
+
+      if (textbook) {
+        const size = Number(asset.headers.get('content-length'))
+        if (size > MAX_BYTES || await textbookSha256(await asset.arrayBuffer()) !== textbook.lesson.audio.sha256) {
+          return jsonResponse({ message: '朗讀檔與本課校訂紀錄不符。' }, 503)
+        }
       }
 
       // Keep the classroom reference separate from the shared immutable file.
@@ -84,7 +103,10 @@ Deno.serve(async (req) => {
         public_url: url.href,
         duration_ms: approved.durationMs,
         karaoke_cues: [],
-        voices: { classicalVoice: 'male', voiceNames: [approved.voice], accent: 'standard_guoyu', approvedAudio: approved.hash },
+        voices: {
+          ...(textbook ? { textbookLesson: textbook.lesson.key, humanReadingSource: textbook.lesson.humanReadingUrl } : { classicalVoice: 'male' }),
+          voiceNames: [approved.voice], accent: 'standard_guoyu', approvedAudio: approved.hash,
+        },
       }, { onConflict: 'session_id,content_hash' }).select('*').single()
       if (insertError) throw insertError
       return jsonResponse({ clip, reused: true, approvedAudio: true })

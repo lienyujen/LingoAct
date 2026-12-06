@@ -13,7 +13,8 @@ const require=createRequire(import.meta.url)
 function component(file,dependencies){const source=readFileSync(file,'utf8'),exports={};new Function('require','exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(name=>dependencies[name]||require(name),exports);return exports}
 const Player=()=>null
 const comparison=component('src/components/RecordingComparison.tsx',{'../lib/classroomMessages':{classroomMessage},'./RecordingPlayer':{RecordingPlayer:Player}}).RecordingComparison
-const recorder=component('src/components/AudioRecorder.tsx',{'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
+const oralFeedback=component('src/components/MandarinOralFeedback.tsx',{'../lib/classroomMessages':{classroomMessage}}).MandarinOralFeedback
+const recorder=component('src/components/AudioRecorder.tsx',{'./MandarinOralFeedback':{MandarinOralFeedback:oralFeedback},'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
 const analysis={score:82,summary:'发音清楚。',strengths:['声调正确。'],improvements:['注意语速。'],transcript:'你好。',detected_language:'zh',relevance:'切题',clarity:'清楚',completeness:'完整'}
 const response={id:'first',analysis_status:'success',analysis_json:analysis,score:82,attempt_number:1,duration_ms:2000}
 const render=(type='pronunciation',status='active',value=response)=>renderToStaticMarkup(createElement(recorder,{busy:false,question:{id:'q',type,status},response:value,onSubmit:async()=>{},onDiscard:async()=>{},locale:'zh-CN'}))
@@ -23,6 +24,13 @@ test('read-aloud feedback appears while open, a second take retains the first, s
  assert.doesNotMatch(render('pronunciation','stopped'),/再录一次/)
  const second=render('pronunciation','active',{...response,id:'second',score:91,attempt_number:2,analysis_json:{...analysis,score:91},previous_attempt:response})
  assert.match(second,/两次成绩对比/);assert.match(second,/第 1 次：82 分/);assert.match(second,/第 2 次：91 分/);assert.doesNotMatch(second,/再录一次/)
+})
+test('new oral feedback shows four dimensions and a classroom score', () => {
+ const output = render('oral_response','active',{
+  ...response,
+  analysis_json:{...analysis,text_type:'用连贯的句子讲故事。',limitations:['这段录音只反映本次任务。']},
+ })
+ for (const copy of ['任务功能','可理解度','情境与内容','语篇类型','本题课堂分数','这段录音只反映本次任务。']) assert.ok(output.includes(copy), copy)
 })
 test('archived and current takes strip all private storage paths, including unexpected nested history',async()=>{
  const db={storage:{from:()=>({createSignedUrl:async path=>({data:{signedUrl:'https://audio.example/'+path},error:null})})}}

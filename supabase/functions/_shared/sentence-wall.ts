@@ -1,3 +1,4 @@
+import { hskActivityReference } from './hsk.ts'
 import { callAiJson, errorDetail } from './ai.ts'
 import { levelInstruction } from './proficiency.ts'
 import { trackInstruction } from './teaching.ts'
@@ -69,6 +70,7 @@ export async function composeSentenceWall(input: {
     RULES,
     trackInstruction(input.trackId),
     levelInstruction(input.framework, input.levelCode, input.prompt),
+    hskActivityReference(input.framework, input.levelCode),
   ].join('\n\n')
 
   const result = await callAiJson(

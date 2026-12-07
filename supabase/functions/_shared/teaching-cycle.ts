@@ -1,3 +1,4 @@
+import { hskActivityReference } from './hsk.ts'
 import { activityTitle } from './activity-language.ts'
 import { usesLevelledPrompts } from './teaching.ts'
 import { adaptStudentPrompt } from './student-prompt.ts'
@@ -101,6 +102,7 @@ export async function presenterTeachingCycle(db: Db, sessionId: string, input: I
         trackInstruction(session.teaching_language),
         ...[mainlandFeedbackInstruction(session)].filter(Boolean),
         levelInstruction(session.level_framework ?? null, session.level_code ?? null, typeof input.focus === 'string' ? input.focus : ''),
+        hskActivityReference(session.level_framework, session.level_code),
         'nextPrompt is sent to the class as it is written, so it is teaching material and the level above governs it exactly as it governs a question. The finding and the evidence are for the teacher and may be said plainly.',
       ].join('\n'),
       { task: source.prompt_text, focus: input.focus, guidanceLanguage: session.guidance_language, samples },

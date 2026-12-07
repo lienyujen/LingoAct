@@ -1,3 +1,4 @@
+import { hskGenerationVocabulary, hskProtectSpeakerNames, hskReviewCeiling, requireHskReview, reviewHsk } from './hsk-review.ts'
 import { asksForTranslation, isWrittenAssessment } from './written-assessment.ts'
 import { notifyQuizScoreChanged } from './classroom-sync.ts'
 import { usesLevelledPrompts } from './teaching.ts'
@@ -232,6 +233,7 @@ export async function generateCustomQuiz(input: {
   // the transcript is the only material the questions may be built from.
   sourceUrl?: string
   sourceText?: string
+  knownSpeakers?: unknown
   direction: string
   requestedCount: number | null
   requestedType: RequestedType
@@ -350,6 +352,7 @@ ${input.sourceText}` }] : []),
   if (input.levelCode !== defaultCode || !input.extraInstruction) requestPayload.systemInstruction.parts.push({ text: [
     input.levelCode !== defaultCode ? 'For this dispatch the teacher explicitly overrides the class default. The following level replaces any earlier default-level instruction, including its vocabulary, grammar and question-length checks. The stored class default stays unchanged.' : '',
     levelInstruction(input.levelFramework ?? null, input.levelCode ?? null),
+    input.levelFramework === 'hsk' ? hskGenerationVocabulary(ceilingFor(hskLevelOf(input.levelFramework, input.levelCode), input.levelStretch ?? 0)) : '',
   ].filter(Boolean).join('\n') })
 
   function requestBodyForModel(complaint = '') {
@@ -385,7 +388,13 @@ ${input.sourceText}` }] : []),
     }
     const text = extractGeminiText(await result.response.json())
     if (!text) throw new Error('Gemini returned no quiz.')
-    return JSON.parse(text) as { title?: unknown; items?: unknown }
+    const candidate = JSON.parse(text) as { title?: unknown; items?: unknown }
+    if (hskReviewCeiling(input.levelFramework, input.levelCode, input.levelStretch)
+      && typeof candidate.title === 'string'
+      && /^(?:HSK\s*\d*\s*)?(?:听力|阅读|理解|课堂|汉语)*(?:小?练习|小?测验|小?测试|题|听力理解|阅读理解)$/u.test(candidate.title.trim())) {
+      candidate.title = '问题'
+    }
+    return candidate
   }
 
   // The level ceiling is checked, not merely asked for. Told 「TBCL 第1級」 the
@@ -409,11 +418,12 @@ ${input.sourceText}` }] : []),
   // Every word the class will actually read, gathered so the benchmark can be
   // applied to the whole item and not only to the stem: an option or an answer
   // above the level is just as unreadable as a stem above it.
-  const allText = (candidate: { items?: unknown }) => {
+  const allText = (candidate: { items?: unknown }, includeRubric = true) => {
     if (!Array.isArray(candidate.items)) return ''
     return candidate.items.flatMap((raw) => {
       const item = raw as Record<string, unknown>
-      const parts: unknown[] = [item.prompt_text, item.rubric]
+      const parts: unknown[] = [item.prompt_text]
+      if (includeRubric) parts.push(item.rubric)
       for (const key of ['options', 'accepted_answers', 'pair_prompts']) {
         const list = item[key]
         if (Array.isArray(list)) parts.push(...list)
@@ -430,8 +440,9 @@ ${input.sourceText}` }] : []),
   const vocabularyComplaint = hsk ? hskOverLevelComplaint : overLevelComplaint
   const vocabularyCeiling = tbcl ? ceilingFor(tbcl, input.levelStretch ?? 0) : 0
 
+  const strictLevel = hskReviewCeiling(input.levelFramework, input.levelCode, input.levelStretch)
   const overLevel = (candidate: { items?: unknown }) => (
-    vocabularyCeiling ? checkVocabulary(allText(candidate), vocabularyCeiling) : []
+    vocabularyCeiling && !strictLevel ? checkVocabulary(allText(candidate), vocabularyCeiling) : []
   )
 
   function freshFlashcards(candidate: { items?: unknown }) {
@@ -503,6 +514,15 @@ ${input.sourceText}` }] : []),
       }
     } else output = { ...output, items }
     if (!(output.items as unknown[]).length) return { title: '', items: [] }
+  }
+  if (strictLevel) {
+    const review = (candidate: typeof output) => reviewHsk(hskProtectSpeakerNames([candidate.title, allText(candidate, false)].join('\n'), input.knownSpeakers), strictLevel)
+    const issues = await review(output)
+    if (issues.length) {
+      const revised = await generate('Rewrite all of these HSK violations. Edit the prior quiz conservatively and do not add new facts: ' + issues.join('；') + '\nPrior quiz:\n' + JSON.stringify(output))
+      output = continuation ? { ...revised, items: freshFlashcards(revised) } : revised
+      requireHskReview(await review(output))
+    }
   }
   if (requestedLanguage === 'English') requireEnglishMaterial(output.title, allText(output))
   if (!Array.isArray(output.items)) throw new Error('AI returned an invalid quiz item list.')

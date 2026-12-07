@@ -744,6 +744,7 @@ export interface FileResponse {
 }
 
 export type ReadingVocabulary = {
+  hsk_contextual_level?: number
   reading?: string
   lemma?: string
   form?: string

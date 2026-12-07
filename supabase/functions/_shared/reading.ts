@@ -1,3 +1,4 @@
+import { hskGenerationVocabulary, hskReviewCeiling, requireHskReview, reviewHsk } from './hsk-review.ts'
 // 閱讀與測驗: a passage written for the class's own level, marked up with what
 // they have not met yet.
 //
@@ -35,6 +36,7 @@ import { JAPANESE_READINGS, JAPANESE_GRAMMAR, japaneseReadingTarget, settleJapan
 export type ReadingAnnotationGloss = Record<string, string>
 
 export type ReadingVocabulary = {
+  hsk_contextual_level?: number
   word: string
   level: number
   pos: string
@@ -480,6 +482,7 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
     trackInstruction(input.teachingLanguage, usesLevelledPrompts(input.teachingLanguage)),
     levelInstruction(input.levelFramework, input.levelCode),
     stretchNote,
+    hskGenerationVocabulary(hsk ? ceiling : 0),
     hsk ? `Length: between ${length.min} and ${length.max} characters, a classroom practice target rather than an official HSK exam limit.`
       : `Length: between ${length.min} and ${length.max} characters. This is the range 華語文能力基準應用參考指引 and TOCFL use for reading at ${label}.`,
     'The passage must read as a whole piece — a notice, a message, a short account, a description — not a list of sentences that happen to use the target words.',
@@ -493,15 +496,17 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
     'Do not invent a grammar point that is not on the list, and do not attribute a pattern to a sentence that does not contain it.',
   ].join('\n')
 
-  const ask = async (complaint = '') => {
+  const ask = async (complaint = '', previous?: Record<string, unknown>) => {
     const result = await callAiJson(
       complaint ? `${instruction}\n\n${complaint}` : instruction,
-      { source: input.source, direction: input.direction, languages: locales },
+      { source: input.source, direction: input.direction, languages: locales, previous },
       passageSchema(),
       input.image || null,
       // A passage is longer and has to hold together, which is what the deeper
       // profile is for; a quiz item is a sentence and uses the realtime one.
-      'deep',
+      hsk ? 'realtime' : 'deep',
+      undefined,
+      hsk ? { primaryTimeoutMs: 26_000, fallbackTimeoutMs: 18_000 } : undefined,
     )
     return result.status === 'success' ? result.output as Record<string, unknown> : null
   }
@@ -509,9 +514,27 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
   let output = await ask()
   if (!output) return null
 
+  const strictLevel = hskReviewCeiling(input.levelFramework, input.levelCode, input.levelStretch)
+  const reviewedLevels = new WeakMap<Record<string, unknown>, Map<string, number>>()
+  const review = (candidate: Record<string, unknown>) => {
+    const levels = new Map<string, number>()
+    reviewedLevels.set(candidate, levels)
+    return reviewHsk([candidate.title, candidate.body].join('\n'), strictLevel, levels)
+  }
+  if (strictLevel) {
+    const issues = await review(output)
+    if (issues.length) {
+      const revised = await ask('Rewrite all of these HSK violations. Edit the previous passage conservatively, preserve compliant sentences, and add no new events or activities: ' + issues.join('；'), output)
+      if (revised) {
+        requireHskReview(await review(revised))
+        output = revised
+      } else requireHskReview(issues)
+    }
+  }
+
   const TOO_MANY_ABOVE = 6
   const complaints: string[] = []
-  if (ceiling) {
+  if (ceiling && !strictLevel) {
     const above = checkWords(String(output.body || ''), ceiling)
     if (above.length > TOO_MANY_ABOVE) {
       console.warn(`Reading passage used ${above.length} words above ${label}: ${above.slice(0, 12).map((e) => e.word).join(' ')}`)
@@ -525,7 +548,7 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
   }
   if (complaints.length) {
     const retried = await ask(complaints.join('\n'))
-    if (retried && !overJoined((Array.isArray(retried.words) ? retried.words : []) as ReadingWord[], lookup).length) output = retried
+    if (retried && (!strictLevel || !(await review(retried)).length) && !overJoined((Array.isArray(retried.words) ? retried.words : []) as ReadingWord[], lookup).length) output = retried
   }
 
   const body = String(output.body || '').trim()
@@ -540,8 +563,10 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
   // 國教院's list decides which of them are new, and a second call says what
   // they mean. If the model's readings do not align, tokenize the actual body
   // independently; a failed pinyin response is not a vocabulary decision.
+  const senses = reviewedLevels.get(output)
+  const contextualLookup: typeof lookup = (word, pinyin) => senses?.get(word) || lookup(word, pinyin)
   const vocabulary = await glossNewWords(
-    newWords(words, tbcl || 4, lookup, hsk ? 'zh-CN' : 'zh-TW', body),
+    newWords(words, tbcl || 4, contextualLookup, hsk ? 'zh-CN' : 'zh-TW', body),
     locales,
     resolveTrack(input.teachingLanguage).promptLanguage,
     body,
@@ -552,7 +577,7 @@ export async function generateReadingPassage(input: ReadingInput): Promise<Readi
     title: String(output.title || '').trim(),
     body,
     words,
-    vocabulary,
+    vocabulary: vocabulary.map(entry => senses?.has(entry.word) ? { ...entry, hsk_contextual_level: entry.level } : entry),
     // Dropped unless the point is one TBCL actually lists and the span is
     // really in the passage: an annotation pointing at the wrong sentence is
     // worse than no annotation.

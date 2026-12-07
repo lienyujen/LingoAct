@@ -1,3 +1,4 @@
+import { hskActivityReference } from './hsk.ts'
 import { requireEnglishMaterial } from './english-material.ts'
 import { callAiJson, errorDetail } from './ai.ts'
 import { levelInstruction } from './proficiency.ts'
@@ -149,6 +150,7 @@ export async function describePictureSource(input: {
     pictureLanguageRules(DESCRIBE_RULES, input),
     trackInstruction(input.trackId, usesLevelledPrompts(input.trackId)),
     levelInstruction(input.framework, input.levelCode, usesLevelledPrompts(input.trackId) ? '' : input.direction),
+    hskActivityReference(input.framework, input.levelCode),
   ].join('\n\n')
 
   const result = await callAiJson(
@@ -191,6 +193,7 @@ export async function planPictureStory(input: {
     pictureLanguageRules(STORYBOARD_RULES, input),
     trackInstruction(input.trackId, usesLevelledPrompts(input.trackId)),
     levelInstruction(input.framework, input.levelCode, usesLevelledPrompts(input.trackId) ? '' : input.direction),
+    hskActivityReference(input.framework, input.levelCode),
   ].join('\n\n')
 
   const result = await callAiJson(

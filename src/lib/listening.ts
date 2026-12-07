@@ -117,7 +117,7 @@ export async function dispatchListeningQuestion(input: {
   const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
     body: { action: 'create_listening_question', ...input },
   })
-  if (error) throw error
+  if (error) throw new Error(await edgeFunctionErrorMessage(error, 'The activity could not be sent.'))
   if (!data?.question) throw new Error(data?.message || 'The activity could not be sent.')
   return data as { question: Question }
 }
@@ -138,7 +138,7 @@ export async function dispatchListeningQuiz(input: {
   const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
     body: { action: 'create_custom_quiz', requestedType: 'random', ...input },
   })
-  if (error) throw error
+  if (error) throw new Error(await edgeFunctionErrorMessage(error, 'The activity could not be sent.'))
   if (!data?.question) throw new Error(data?.message || 'The activity could not be sent.')
   return data as { question: Question }
 }

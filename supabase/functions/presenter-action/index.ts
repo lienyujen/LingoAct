@@ -1,3 +1,4 @@
+import { hskProtectSpeakerNames, hskReviewCeiling, hskSpokenText, hskStrictLevel, requireHskReview, reviewHsk } from '../_shared/hsk-review.ts'
 import { hotspotAreas, hotspotHits } from '../_shared/hotspot-scoring.ts'
 import type { HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../_shared/guoyu-school-readings.ts'
@@ -1237,6 +1238,8 @@ Deno.serve(async (req) => {
       }
       let sourceUrl = ''
       let sourceText = ''
+      let listeningReviewText = ''
+      let knownSpeakers: unknown
       let extraInstruction = ''
       let replayLimit: number | null = null
       let listeningScreenshotId: string | null = null
@@ -1258,6 +1261,8 @@ Deno.serve(async (req) => {
           listeningScreenshotId = sourceScreenshot.id
         }
         sourceText = clip.transcript
+        knownSpeakers = clip.voices?.speakers
+        listeningReviewText = hskProtectSpeakerNames(hskSpokenText(clip.transcript, knownSpeakers), knownSpeakers)
         extraInstruction = [
           'This is a LISTENING comprehension test. The learners hear the passage read aloud and never see it written down.',
           'Every question must be answerable from hearing alone. Do not ask about spelling, individual characters, punctuation or page layout, and do not tell the learner to "read" anything.',
@@ -1286,6 +1291,25 @@ Deno.serve(async (req) => {
         const { data: publicData } = supabase.storage.from('lingoact-screenshots').getPublicUrl(storagePath)
         sourceUrl = publicData.publicUrl
       }
+
+      const generateQuiz = () => generateCustomQuiz({
+        sourceUrl: sourceUrl || undefined,
+        sourceText: sourceText || undefined,
+        knownSpeakers,
+        extraInstruction: [classInstruction, extraInstruction].filter(Boolean).join('\n'),
+        teachingLanguage: resolveTrack(classRow?.teaching_language).promptLanguage,
+        teachingTrack: classRow?.teaching_language,
+        guidanceLanguage: guidanceLanguageName(classRow?.guidance_language),
+        levelFramework: classRow?.level_framework ?? null,
+        levelCode: classRow?.level_code ?? null,
+        direction,
+        requestedCount,
+        requestedType: requestedType as 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer' | 'ordering' | 'matching' | 'writing' | 'flashcard',
+      })
+
+      const hskReviewLevel = hskStrictLevel(classRow?.level_framework, classRow?.level_code)
+      if (fromListening && hskReviewLevel) requireHskReview(await reviewHsk(listeningReviewText, hskReviewLevel))
+      const checkedQuiz = hskReviewLevel ? await generateQuiz() : null
 
       const stoppedAt = new Date().toISOString()
       const { error: stopError } = await stopActiveQuestions(supabase, sessionId, stoppedAt)
@@ -1329,20 +1353,7 @@ Deno.serve(async (req) => {
 
       const generateInBackground = async () => {
         try {
-          const generated = await generateCustomQuiz({
-            sourceUrl: sourceUrl || undefined,
-            sourceText: sourceText || undefined,
-            extraInstruction: [classInstruction, extraInstruction].filter(Boolean).join('\n'),
-            teachingLanguage: resolveTrack(classRow?.teaching_language).promptLanguage,
-            teachingTrack: classRow?.teaching_language,
-            guidanceLanguage: guidanceLanguageName(classRow?.guidance_language),
-            levelFramework: classRow?.level_framework ?? null,
-            levelCode: classRow?.level_code ?? null,
-            direction,
-            requestedCount,
-            requestedType: requestedType as 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer' | 'ordering' | 'matching' | 'writing' | 'flashcard',
-          })
-
+          const generated = checkedQuiz ?? await generateQuiz()
           if (!fromSharedFile && !fromListening) {
             const { error: screenshotUpdateError } = await supabase.from('screenshots').update({
               ai_status: 'success',
@@ -2162,6 +2173,13 @@ Deno.serve(async (req) => {
 
       const title = activityTitle(await sessionTrack(), readAloud ? 'pronunciation' : 'listening', readAloud ? '朗讀發音' : '聽力')
       const translations = {}
+      if (await sessionTrack() === 'putonghua') {
+        const { data: settings, error } = await supabase.from('sessions')
+          .select('level_framework, level_code').eq('id', sessionId).single()
+        if (error) throw error
+        const level = hskStrictLevel(settings.level_framework, settings.level_code)
+        if (level) requireHskReview(await reviewHsk([hskProtectSpeakerNames(hskSpokenText(clip.transcript, clip.voices?.speakers), clip.voices?.speakers), audioOnly || readAloud ? '' : promptText].join('\n'), level))
+      }
 
       const { error: stopError } = await stopActiveQuestions(supabase, sessionId, new Date().toISOString())
       if (stopError) throw stopError
@@ -3405,6 +3423,36 @@ Deno.serve(async (req) => {
         passage.grammar = passage.grammar.filter((entry) => Object.keys(entry.note).length > 0)
       }
 
+      const generateQuiz = () => generateCustomQuiz({
+        sourceText: passage.body,
+        extraInstruction: [
+          // The passage is at the class's level; the questions over it were
+          // not being told so. They had the stem-length ceiling and the
+          // word-list check, which custom-quiz applies from the level
+          // fields, but not the rules that stop an item drifting up to
+          // the material's own difficulty — and the material here is a
+          // passage the class can read, which makes drifting easy.
+          trackInstruction(classRow?.teaching_language),
+          levelInstruction(classRow?.level_framework ?? null, classRow?.level_code ?? null),
+          'The source text IS the passage the class has just been given, written for their level. Ask about it and nothing else.',
+          'Do not ask about a word the passage does not contain, and do not reach for background knowledge the passage does not supply.',
+          comprehensionInstruction(comprehension, quizCount),
+        ].filter(Boolean).join('\n'),
+        teachingLanguage: resolveTrack(classRow?.teaching_language).promptLanguage,
+        teachingTrack: classRow?.teaching_language,
+        guidanceLanguage: guidanceLanguageName(classRow?.guidance_language),
+        levelFramework: classRow?.level_framework ?? null,
+        levelCode: classRow?.level_code ?? null,
+        levelStretch,
+        direction: direction || (classRow?.teaching_language === 'ja' ? '読解' : classRow?.teaching_language === 'en' ? 'Reading comprehension' : '閱讀理解'),
+        requestedCount: quizCount,
+        requestedType: 'random',
+      })
+
+      const hskReviewLevel = hskStrictLevel(classRow?.level_framework, classRow?.level_code, levelStretch)
+      if (verbatim && hskReviewLevel) requireHskReview(await reviewHsk([direction, passage.body, studentEvidencePrompt].filter(Boolean).join('\n'), hskReviewLevel))
+      const checkedQuiz = withQuiz && hskReviewCeiling(classRow?.level_framework, classRow?.level_code, levelStretch) ? await generateQuiz() : null
+
       const questionId = crypto.randomUUID()
       const { data: question, error: questionError } = await supabase.from('questions').insert({
         id: questionId,
@@ -3455,32 +3503,7 @@ Deno.serve(async (req) => {
         const quizId = crypto.randomUUID()
         const readingQuiz = async () => {
           try {
-            const generated = await generateCustomQuiz({
-              sourceText: passage.body,
-              extraInstruction: [
-                // The passage is at the class's level; the questions over it were
-                // not being told so. They had the stem-length ceiling and the
-                // word-list check, which custom-quiz applies from the level
-                // fields, but not the rules that stop an item drifting up to
-                // the material's own difficulty — and the material here is a
-                // passage the class can read, which makes drifting easy.
-                trackInstruction(classRow?.teaching_language),
-                levelInstruction(classRow?.level_framework ?? null, classRow?.level_code ?? null),
-                'The source text IS the passage the class has just been given, written for their level. Ask about it and nothing else.',
-                'Do not ask about a word the passage does not contain, and do not reach for background knowledge the passage does not supply.',
-                comprehensionInstruction(comprehension, quizCount),
-              ].filter(Boolean).join('\n'),
-              teachingLanguage: resolveTrack(classRow?.teaching_language).promptLanguage,
-              teachingTrack: classRow?.teaching_language,
-              guidanceLanguage: guidanceLanguageName(classRow?.guidance_language),
-              levelFramework: classRow?.level_framework ?? null,
-              levelCode: classRow?.level_code ?? null,
-              levelStretch,
-              direction: direction || (classRow?.teaching_language === 'ja' ? '読解' : classRow?.teaching_language === 'en' ? 'Reading comprehension' : '閱讀理解'),
-              requestedCount: quizCount,
-              requestedType: 'random',
-            })
-
+            const generated = checkedQuiz ?? await generateQuiz()
             const { error: quizError } = await supabase.from('quizzes').insert({
               id: quizId,
               session_id: sessionId,
@@ -3649,6 +3672,7 @@ Deno.serve(async (req) => {
   } catch (error) {
     const detail = errorDetail(error, 'Presenter action failed.')
     console.error('presenter-action failed', detail)
+    if (detail.startsWith('未派送：内容未通过 HSK') || detail.startsWith('HSK ')) return jsonResponse({ message: detail }, 422)
     if (/Only HTTP/.test(detail)) return jsonResponse({ message: '網址格式不正確，僅支援 http 或 https。' }, 400)
     if (/Gemini quiz generation failed \(429\)/.test(detail)) return jsonResponse({ message: 'AI 出題服務目前忙碌或已達速率限制，請稍候再試。' }, 429)
     if (/Gemini quiz generation failed \((500|502|503|504)\)/.test(detail)) return jsonResponse({ message: 'AI 出題服務暫時異常，系統已自動重試；請稍候再派送一次。' }, 502)

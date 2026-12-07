@@ -1,6 +1,6 @@
 import { HSK_SYLLABUS } from './hsk-syllabus.generated.ts'
-import { chineseVocabularySegments } from './chinese-word-matching.ts'
-import { hskWordLevel } from './hsk-word-level.ts'
+import { chineseReadingKey, chineseVocabularySegments } from './chinese-word-matching.ts'
+import { hskLevelOf, hskWordLevel } from './hsk-word-level.ts'
 export { hskWordLevel, hskLevelOf } from './hsk-word-level.ts'
 import type { OverLevelWord } from './tbcl-check.ts'
 
@@ -35,7 +35,7 @@ for (const entry of HSK_SYLLABUS.grammar) {
 export function hskOverLevelWords(text: string, ceiling: number): OverLevelWord[] {
   if (!text || ceiling <= 0) return []
   const result = new Map<string, OverLevelWord>()
-  for (const { word, level: listed } of chineseVocabularySegments(text, 'zh-CN', hskWordLevel)) {
+  for (const { word, level: listed } of chineseVocabularySegments(text.replace(/写(?=作业)/gu, '写 '), 'zh-CN', hskWordLevel)) {
     if (listed) {
       if (listed > ceiling) result.set(word, { word, level: listed })
       continue
@@ -53,4 +53,39 @@ export function hskOverLevelComplaint(offenders: OverLevelWord[], label: string,
       : `${word} (HSK ${band(level)})`
   )).join(', ')
   return `These words exceed ${label}: ${terms}. Rewrite with vocabulary and grammar at HSK ${ceiling === 7 ? '7–9' : ceiling} or below. Do not use TBCL or TOCFL to judge them. Preserve the JSON shape and item count.`
+}
+
+const senseRows = new Map<string, typeof HSK_SYLLABUS.vocabulary>()
+for (const entry of HSK_SYLLABUS.vocabulary) {
+  if (!senseRows.has(entry.word)) senseRows.set(entry.word, [])
+  senseRows.get(entry.word)!.push(entry)
+}
+
+export function hskSenseLevel(word: string, pinyin: string, pos: string, contextualLevel?: number) {
+  const matches = []
+  for (const row of senseRows.get(word) || []) {
+    if (chineseReadingKey(row.pinyin) !== chineseReadingKey(pinyin)) continue
+    const primary = row.pos.split('（')[0]
+    if (primary.split(/[、，,]/u).includes(pos)) matches.push(row.level)
+    const groups = [...row.pos.matchAll(/（([^）]+)）/gu)]
+    const bands = row.additionalLevels.filter(level => level !== 9)
+    for (const [index, group] of groups.entries()) {
+      if (group[1].split(/[、，,]/u).includes(pos)) matches.push(bands[index] ?? bands[0] ?? row.level)
+    }
+  }
+  const bands = [...new Set(matches)]
+  if (bands.length === 1) return bands[0]
+  return contextualLevel !== undefined && bands.includes(contextualLevel) ? contextualLevel : 0
+}
+
+export function hskActivityReference(framework: string | null | undefined, code: string | null | undefined) {
+  const level = hskLevelOf(framework, code) as keyof typeof HSK_SYLLABUS.tasks
+  if (!level) return ''
+  const tasks = HSK_SYLLABUS.tasks[level].map(task => task.title)
+  const topics = [...new Set(HSK_SYLLABUS.topics[level].map(topic => topic.subcategory))]
+  return [
+    'For a classroom activity, use an official communicative task and topic only when they fit the teacher’s material and the activity’s skill. Do not replace the source or copy a syllabus heading verbatim into a student prompt.',
+    'Communicative tasks: ' + tasks.join('；'),
+    'Topic categories: ' + topics.join('；'),
+  ].join('\n')
 }

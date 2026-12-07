@@ -228,7 +228,11 @@ function verifiedVocabulary(passage: ReadingPassage) {
   const classLevel = hsk ? hskLevelOf(framework, code)
     : framework === 'tocfl' ? (/^level[1-6]$/.test(code) ? Number(code.slice(-1)) + 1 : 1)
       : Number(code) || 1
-  const lookup = hsk ? hskWordLevel : wordLevel
+  const contextualLevels = new Map((hsk ? passage.vocabulary || [] : []).flatMap(entry => {
+    const level = entry.hsk_contextual_level
+    return level && Number.isInteger(level) && level >= hskWordLevel(entry.word) && level <= 7 ? [[entry.word, level] as const] : []
+  }))
+  const lookup = hsk ? (word: string, pinyin?: string) => contextualLevels.get(word) || hskWordLevel(word, pinyin) : wordLevel
   const eligible = new Map<string, number>()
   const approvedSpans = new Set<string>()
   for (const { word, level, at } of chineseVocabularySegments(passage.body, hsk ? 'zh-CN' : 'zh-TW', lookup, passage.words)) {

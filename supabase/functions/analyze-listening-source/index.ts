@@ -1,10 +1,11 @@
+import { hskGenerationVocabulary, hskProtectSpeakerNames, hskSpokenText, hskStrictLevel, requireHskReview, reviewHsk } from '../_shared/hsk-review.ts'
 import { requireEnglishMaterial } from '../_shared/english-material.ts'
 import { corsHeaders, errorDetail, geminiThinkingConfig, jsonResponse, requestGemini } from '../_shared/ai.ts'
 import { dispatchLevelCode, levelInstruction, resolveLevel, tbclLevelOf } from '../_shared/proficiency.ts'
 import { ceilingFor, overLevelComplaint, overLevelWords } from '../_shared/tbcl-check.ts'
 import { getAdminClient, presenterAuthorized } from '../_shared/supabase.ts'
 import { resolveTrack, trackInstruction, usesLevelledPrompts } from '../_shared/teaching.ts'
-import { hskLevelOf, hskOverLevelWords, hskOverLevelComplaint } from '../_shared/hsk.ts'
+import { hskActivityReference, hskLevelOf, hskOverLevelWords, hskOverLevelComplaint } from '../_shared/hsk.ts'
 
 // Reading the teacher's source and shaping it for this particular class.
 //
@@ -90,6 +91,8 @@ Deno.serve(async (req) => {
       'You are preparing listening material for a language class.',
       trackInstruction(teachingTrack, fixedLevel),
       levelInstruction(levelFramework, levelCode),
+      hskActivityReference(levelFramework, levelCode),
+      hskGenerationVocabulary(hskStrictLevel(levelFramework, levelCode)),
       'This is material the class will hear rather than read, which makes the level harder to hold, not easier: a listener cannot go back over a sentence that was too long or a word they have not met.',
       '',
       `The teacher chose ${requestedKind === 'dialogue' ? 'a dialogue' : 'a listening passage'}. Return exactly that kind; do not decide another format.`,
@@ -145,9 +148,12 @@ Deno.serve(async (req) => {
     const checkVocabulary = hsk ? hskOverLevelWords : overLevelWords
     const vocabularyComplaint = hsk ? hskOverLevelComplaint : overLevelComplaint
     const ceiling = tbcl ? ceilingFor(tbcl, 0) : 0
+    const strictLevel = hskStrictLevel(levelFramework, levelCode)
+    const issues = strictLevel ? await reviewHsk(hskProtectSpeakerNames(hskSpokenText(transcript, result.speakers), result.speakers), strictLevel) : []
+    let regenerated = false
     if (ceiling && resolvedLevel) {
       const above = checkVocabulary(transcript, ceiling)
-      if (above.length > 3) {
+      if (strictLevel ? issues.length > 0 : above.length > 3) {
         console.warn(`Listening material used ${above.length} words above ${resolvedLevel.level.label}: ${above.slice(0, 12).map((entry) => entry.word).join(' ')}`)
         try {
           const retryResponse = await requestGemini(
@@ -155,7 +161,7 @@ Deno.serve(async (req) => {
               systemInstruction: {
                 parts: [
                   { text: instruction },
-                  { text: vocabularyComplaint(above, resolvedLevel.level.label, ceiling) },
+                  { text: strictLevel ? 'Rewrite all of these HSK violations: ' + issues.join('；') : vocabularyComplaint(above, resolvedLevel.level.label, ceiling) },
                 ],
               },
               contents: [{ role: 'user', parts: [sourcePart] }],
@@ -173,9 +179,10 @@ Deno.serve(async (req) => {
           const retriedText = (retried?.transcript || '').trim()
           // Kept only if it is actually better. A retry that traded one set of
           // hard words for another is not worth the wait or the call.
-          if (retriedText && checkVocabulary(retriedText, ceiling).length < above.length) {
+          if (retriedText && (strictLevel || checkVocabulary(retriedText, ceiling).length < above.length)) {
             transcript = retriedText
             result = retried as typeof result
+            regenerated = true
           }
         } catch (retryError) {
           // The first transcript is still usable material; a failed second
@@ -185,6 +192,9 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (strictLevel && issues.length) {
+      requireHskReview(regenerated ? await reviewHsk(hskProtectSpeakerNames(hskSpokenText(transcript, result.speakers), result.speakers), strictLevel) : issues)
+    }
     return jsonResponse({
       kind: requestedKind,
       language: track.language,
@@ -197,6 +207,7 @@ Deno.serve(async (req) => {
     })
   } catch (error) {
     console.error('analyze-listening-source failed', error)
-    return jsonResponse({ message: errorDetail(error, '辨識截圖內容失敗。') }, 502)
+    const detail = errorDetail(error, '辨識截圖內容失敗。')
+    return jsonResponse({ message: detail }, /^(?:未派送：内容未通过 HSK|HSK )/u.test(detail) ? 422 : 502)
   }
 })

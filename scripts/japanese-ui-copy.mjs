@@ -1,6 +1,8 @@
 // Reviewed Japanese product copy. Keep separate from generated catalogues so
 // regenerating another language cannot replace the wording used in class.
 export const teacherJapanese = {
+  classAudioLibrary: 'この授業の音声', reuseClassAudio: '音声とスクリプトを再利用',
+  noClassAudio: 'この授業にはまだ音声がありません。', classAudioLoadFailed: 'この授業の音声を読み込めませんでした。',
   listeningSourceText: 'リスニング教材の原文', listeningSourcePlaceholder: 'どの言語の文章でも貼り付けられます。',
   prepareEnglishListening: '英語のスクリプトを作成', editListeningSource: '原文を編集',
   proficiencyFramework: '学習コース', levelLabel: '学習範囲・レベル',

@@ -170,6 +170,7 @@ export function PresenterPage() {
   const [controlsOpen, setControlsOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [textDispatchOpen, setTextDispatchOpen] = useState(false)
+  const [reuseListeningClipId, setReuseListeningClipId] = useState<string | null>(null)
   const [listeningOpen, setListeningOpen] = useState(false)
   const [pictureOpen, setPictureOpen] = useState(false)
   const [writingProcessOpen, setWritingProcessOpen] = useState(false)
@@ -2365,6 +2366,10 @@ export function PresenterPage() {
         <div className="presenter-results" hidden={workspaceView === 'activities' || (workspaceView === 'history' && selectedQuestionId === session.current_question_id)}>
         {dispatchWarning && workspaceView === 'current' && <p className="panel" role="status">{uiText(dispatchWarning)}</p>}
         {followUp}
+        {question?.listening_clip_id && <button className="ghost-button" type="button" onClick={() => {
+          setReuseListeningClipId(question.listening_clip_id)
+          setListeningOpen(true)
+        }}>{t('reuseClassAudio')}</button>}
         {question?.type === 'custom_quiz' ? (
           <CustomQuizResult
             writingContext={{ track: session.teaching_language, framework: session.level_framework, level: session.level_code }}
@@ -2547,7 +2552,9 @@ export function PresenterPage() {
         />
       )}
       <ListeningStudioModal
-        initialTranscript={plannedPrompt}
+        initialClipId={reuseListeningClipId}
+        recentClipIds={questions.slice().reverse().flatMap(item => item.listening_clip_id ? [item.listening_clip_id] : [])}
+        initialTranscript={reuseListeningClipId ? '' : plannedPrompt}
         initialKind={plannedActivity?.kind === 'listeningStudio' ? plannedActivity.listeningKind : undefined}
         initialAccent={plannedActivity?.kind === 'listeningStudio' ? plannedActivity.accent : undefined}
         initialReplayLimit={plannedActivity?.kind === 'listeningStudio' ? plannedActivity.replayLimit : undefined}
@@ -2568,8 +2575,9 @@ export function PresenterPage() {
         levelCode={session?.level_code || null}
         onCaptureScreen={window.lingoActDesktop ? () => void captureWindowsScreen(null, 'listening') : undefined}
         onCapturedScreenRead={() => setListeningCapture(null)}
-        onClose={() => { setListeningCapture(null); setListeningOpen(false) }}
+        onClose={() => { setReuseListeningClipId(null); setListeningCapture(null); setListeningOpen(false) }}
         onDispatched={(created) => {
+          setReuseListeningClipId(null)
           setListeningCapture(null)
           setListeningOpen(false)
           showDispatchedQuestion(created)

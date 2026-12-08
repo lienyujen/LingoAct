@@ -1,4 +1,5 @@
-import { hskGenerationVocabulary, hskProtectSpeakerNames, hskSpokenText, hskStrictLevel, requireHskReview, reviewHsk } from '../_shared/hsk-review.ts'
+import { hskGenerationVocabulary, hskStrictLevel } from '../_shared/hsk-review.ts'
+import { reviewListeningScript, requireListeningReview } from '../_shared/listening-review.ts'
 import { requireEnglishMaterial } from '../_shared/english-material.ts'
 import { corsHeaders, errorDetail, geminiThinkingConfig, jsonResponse, requestGemini } from '../_shared/ai.ts'
 import { dispatchLevelCode, levelInstruction, resolveLevel, tbclLevelOf } from '../_shared/proficiency.ts'
@@ -148,12 +149,12 @@ Deno.serve(async (req) => {
     const checkVocabulary = hsk ? hskOverLevelWords : overLevelWords
     const vocabularyComplaint = hsk ? hskOverLevelComplaint : overLevelComplaint
     const ceiling = tbcl ? ceilingFor(tbcl, 0) : 0
-    const strictLevel = hskStrictLevel(levelFramework, levelCode)
-    const issues = strictLevel ? await reviewHsk(hskProtectSpeakerNames(hskSpokenText(transcript, result.speakers), result.speakers), strictLevel) : []
+    const cachedFramework = hsk || levelFramework === 'tbcl'
+    const issues = cachedFramework ? await reviewListeningScript(supabase, sessionId, levelFramework, ceiling, transcript, result.speakers) : []
     let regenerated = false
     if (ceiling && resolvedLevel) {
       const above = checkVocabulary(transcript, ceiling)
-      if (strictLevel ? issues.length > 0 : above.length > 3) {
+      if (cachedFramework ? issues.length > 0 : above.length > 3) {
         console.warn(`Listening material used ${above.length} words above ${resolvedLevel.level.label}: ${above.slice(0, 12).map((entry) => entry.word).join(' ')}`)
         try {
           const retryResponse = await requestGemini(
@@ -161,7 +162,7 @@ Deno.serve(async (req) => {
               systemInstruction: {
                 parts: [
                   { text: instruction },
-                  { text: strictLevel ? 'Rewrite all of these HSK violations: ' + issues.join('；') : vocabularyComplaint(above, resolvedLevel.level.label, ceiling) },
+                  { text: cachedFramework ? 'Rewrite all of these level violations: ' + issues.join('；') : vocabularyComplaint(above, resolvedLevel.level.label, ceiling) },
                 ],
               },
               contents: [{ role: 'user', parts: [sourcePart] }],
@@ -179,7 +180,7 @@ Deno.serve(async (req) => {
           const retriedText = (retried?.transcript || '').trim()
           // Kept only if it is actually better. A retry that traded one set of
           // hard words for another is not worth the wait or the call.
-          if (retriedText && (strictLevel || checkVocabulary(retriedText, ceiling).length < above.length)) {
+          if (retriedText && (cachedFramework || checkVocabulary(retriedText, ceiling).length < above.length)) {
             transcript = retriedText
             result = retried as typeof result
             regenerated = true
@@ -192,8 +193,9 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (strictLevel && issues.length) {
-      requireHskReview(regenerated ? await reviewHsk(hskProtectSpeakerNames(hskSpokenText(transcript, result.speakers), result.speakers), strictLevel) : issues)
+    if (cachedFramework && issues.length) {
+      requireListeningReview(levelFramework, regenerated
+        ? await reviewListeningScript(supabase, sessionId, levelFramework, ceiling, transcript, result.speakers) : issues)
     }
     return jsonResponse({
       kind: requestedKind,
@@ -208,6 +210,6 @@ Deno.serve(async (req) => {
   } catch (error) {
     console.error('analyze-listening-source failed', error)
     const detail = errorDetail(error, '辨識截圖內容失敗。')
-    return jsonResponse({ message: detail }, /^(?:未派送：内容未通过 HSK|HSK )/u.test(detail) ? 422 : 502)
+    return jsonResponse({ message: detail }, /^(?:未派送：内容未通过 HSK|HSK |TBCL )/u.test(detail) ? 422 : 502)
   }
 })

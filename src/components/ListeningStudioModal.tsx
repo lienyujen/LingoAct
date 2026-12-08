@@ -10,6 +10,7 @@ import {
   dispatchListeningQuiz,
   synthesizeListening,
   uploadListeningScreenshot,
+  listListeningClips,
   annotateReading,
   applyAnnotation,
 } from '../lib/listening'
@@ -19,6 +20,8 @@ import { usePresenterText } from '../lib/presenterI18n'
 import type { PresenterMessageKey } from '../lib/presenterI18n'
 
 type Props = {
+  initialClipId?: string | null
+  recentClipIds?: string[]
   initialTranscript?: string
   initialKind?: StudioKind
   initialAccent?: ListeningAccent
@@ -143,6 +146,8 @@ import type { ClassicalVoice } from '../../supabase/functions/_shared/guoyu-clas
 
 export function ListeningStudioModal({
   initialTranscript = '',
+  initialClipId,
+  recentClipIds = [],
   initialKind = 'passage',
   initialAccent = 'standard_guoyu',
   initialReplayLimit = null,
@@ -178,6 +183,9 @@ export function ListeningStudioModal({
   const [speakersTouched, setSpeakersTouched] = useState(false)
   const [screenshotId, setScreenshotId] = useState<string | null>(null)
   const [includeScreenshot, setIncludeScreenshot] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [library, setLibrary] = useState<PresenterListeningClip[] | null>(null)
+  const [libraryError, setLibraryError] = useState(false)
   const [clip, setClip] = useState<PresenterListeningClip | null>(null)
   const [replayLimit, setReplayLimit] = useState<number | null>(null)
   // Only the read-aloud dispatch uses these: a listening item is paced by its
@@ -204,6 +212,9 @@ export function ListeningStudioModal({
 
   useEffect(() => {
     if (open) return
+    setLibraryOpen(false)
+    setLibrary(null)
+    setLibraryError(false)
     setSource('screenshot')
     setPastedSource('')
     setTranscript('')
@@ -274,6 +285,51 @@ export function ListeningStudioModal({
       setBusy('')
     }
   }
+
+  function loadClip(saved: PresenterListeningClip) {
+    const savedKind = saved.kind === 'dialogue' ? 'dialogue' : 'passage'
+    setSource('text')
+    setPreparedTextKind(savedKind)
+    setPastedSource(saved.transcript)
+    setTranscript(saved.transcript)
+    setKind(savedKind)
+    setAccent(speechAccent(levelFramework === 'hsk' ? 'zh-cn' : teachingLanguage, saved.voices?.accent))
+    const names = saved.voices?.speakers || []
+    setSpeakers(names)
+    setSpeakerGenders(saved.voices?.speakerGenders || names.map((name, index) => assignedSpeakerGender(inferSpeakerGender(name), index)))
+    setSpeakersTouched(true)
+    setScreenshotId(null)
+    setIncludeScreenshot(false)
+    setClip(saved)
+    setLibraryOpen(false)
+    setError('')
+  }
+
+  const loadClipRef = useRef(loadClip)
+  loadClipRef.current = loadClip
+  useEffect(() => {
+    if (!open || !initialClipId) return
+    let cancelled = false
+    setBusy('…')
+    void listListeningClips(sessionId, presenterToken, initialClipId).then(([saved]) => {
+      if (cancelled) return
+      if (saved) loadClipRef.current(saved)
+      else setLibraryError(true)
+    }).catch(() => { if (!cancelled) setLibraryError(true) })
+      .finally(() => { if (!cancelled) setBusy('') })
+    return () => { cancelled = true }
+  }, [open, initialClipId, sessionId, presenterToken])
+
+  useEffect(() => {
+    if (!open || !libraryOpen) return
+    let cancelled = false
+    setLibrary(null)
+    setLibraryError(false)
+    void listListeningClips(sessionId, presenterToken).then(clips => {
+      if (!cancelled) setLibrary(clips)
+    }).catch(() => { if (!cancelled) setLibraryError(true) })
+    return () => { cancelled = true }
+  }, [open, libraryOpen, sessionId, presenterToken])
 
   function switchSource(next: typeof source) {
     if (next === source) return
@@ -368,7 +424,7 @@ export function ListeningStudioModal({
         // Marked up on the way out, not when the clip was made: only the two
         // teaching modes that deliberately show the transcript may carry its
         // reading. A comprehension quiz still receives neither text nor font.
-        if (!classicalVoice && readingAnnotation !== 'none' && (teachingLanguage.startsWith('zh') || teachingLanguage === 'ja')) {
+        if (!classicalVoice && readingAnnotation !== 'none' && (clip.annotation !== readingAnnotation || !clip.annotation_text || (readingAnnotation === 'zhuyin' && !clip.font_url)) && (teachingLanguage.startsWith('zh') || teachingLanguage === 'ja')) {
           setBusy(t('annotating'))
           try {
             const marked = await annotateReading({
@@ -379,12 +435,13 @@ export function ListeningStudioModal({
               // words the way a passage is.
               granularity: readingAnnotation === 'pinyin' || readingAnnotation === 'furigana' ? 'words' : 'characters',
             })
-            await applyAnnotation({
+            const annotated = await applyAnnotation({
               sessionId, presenterToken, clipId: clip.id,
               mode: readingAnnotation as 'zhuyin' | 'pinyin' | 'furigana',
               annotationText: marked.annotationText,
               annotationWords: marked.words,
             }, t)
+            setClip(annotated)
           } catch (caught) {
             // Losing the annotation is a shame; losing the activity is worse.
             // The words still read, just without 注音 above them.
@@ -416,6 +473,8 @@ export function ListeningStudioModal({
   }
 
   const englishTextSource = teachingTrack === 'en' && source === 'text'
+  const recentRank = new Map([...new Set(recentClipIds)].map((id, index) => [id, index]))
+  const orderedLibrary = library && [...library].sort((a, b) => (recentRank.get(a.id) ?? Infinity) - (recentRank.get(b.id) ?? Infinity))
   const needsEnglishScript = englishTextSource && preparedTextKind !== kind
   const canSynthesize = (needsEnglishScript ? pastedSource : transcript).trim().length > 0 && !busy
 
@@ -443,6 +502,15 @@ export function ListeningStudioModal({
             <span className="ls-spacer" />
             {source === 'text' && !englishTextSource && <span className="ls-hint">{t('textCheaperHint')}</span>}
           </div>
+
+          <button className="ghost-button" type="button" disabled={Boolean(busy)} aria-expanded={libraryOpen}
+            onClick={() => setLibraryOpen(value => !value)}>{t('classAudioLibrary')}</button>
+          {libraryError && <p className="error" role="alert">{t('classAudioLoadFailed')}</p>}
+          {libraryOpen && !libraryError && <div className="question-history-list">
+            {orderedLibrary === null ? <p role="status">…</p> : orderedLibrary.length === 0 ? <p>{t('noClassAudio')}</p>
+              : orderedLibrary.map(saved => <button key={saved.id} type="button" className="question-history-item" disabled={Boolean(busy)}
+                onClick={() => loadClip(saved)}><strong>{saved.transcript.slice(0, 78)}</strong></button>)}
+          </div>}
 
           <div className="ls-chips">
             {(Object.keys(KIND_LABELS) as StudioKind[]).map((value) => (

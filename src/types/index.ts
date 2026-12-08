@@ -196,7 +196,7 @@ export type PresenterListeningClip = ListeningClip & {
   source: 'screenshot' | 'text'
   script: 'traditional' | 'simplified' | null
   transcript: string
-  voices: { instruction?: string; speakers?: string[] }
+  voices: { instruction?: string; speakers?: string[]; speakerGenders?: Array<'male' | 'female' | 'boy' | 'girl' | 'unknown'>; accent?: import('../lib/speechAccent').SpeechAccent | null }
 }
 // 'ordering' arrives with its fragments already shuffled; the correct sequence
 // stays in quiz_item_keys, which the anon role cannot read.

@@ -234,6 +234,7 @@ export async function generateCustomQuiz(input: {
   sourceUrl?: string
   sourceText?: string
   knownSpeakers?: unknown
+  listeningSource?: boolean
   direction: string
   requestedCount: number | null
   requestedType: RequestedType
@@ -524,6 +525,10 @@ ${input.sourceText}` }] : []),
       requireHskReview(await review(output))
     }
   }
+  if (input.listeningSource && input.levelFramework === 'tbcl' && vocabularyCeiling) {
+    const issues = overLevelWords(allText(output, false), vocabularyCeiling).filter(word => !word.characterBased)
+    if (issues.length) throw new Error('TBCL 新題含有超級詞彙，請調整出題方向後重試。' + issues.map(entry => entry.word).join('、'))
+  }
   if (requestedLanguage === 'English') requireEnglishMaterial(output.title, allText(output))
   if (!Array.isArray(output.items)) throw new Error('AI returned an invalid quiz item list.')
   if (output.items.length < 1 || output.items.length > 10) throw new Error('AI returned an unsupported question count.')
@@ -697,7 +702,11 @@ export async function gradeCustomQuizAttempt(attemptId: string) {
       }
     })
 
-    const aiGradingInput = gradingInput.filter((item) => pictureWriting || !['multiple_choice', 'ordering', 'matching'].includes(item.type))
+    const exactFills = new Set(gradingInput.filter(item => item.type === 'fill_blank'
+      && typeof item.submitted_answer === 'string' && normalizedAnswer(item.submitted_answer)
+      && item.accepted_answers.some((value: string) => normalizedAnswer(value) === normalizedAnswer(item.submitted_answer as string)))
+      .map(item => item.item_id))
+    const aiGradingInput = gradingInput.filter((item) => !exactFills.has(item.item_id) && (pictureWriting || !['multiple_choice', 'ordering', 'matching'].includes(item.type)))
     let output: {
       evaluations?: Array<{ item_id?: string; score?: number; feedback_zh_tw?: string; feedback_en?: string }>
       overall_feedback_zh_tw?: string
@@ -801,15 +810,15 @@ export async function gradeCustomQuizAttempt(attemptId: string) {
         feedbackEn = correct
           ? `Correct. Answer: ${expected.join(', ')}`
           : `Incorrect. Correct answer: ${expected.join(', ')}`
+      } else if (exactFills.has(item.id)) {
+        score = item.points
+        feedbackZhTw = simplified ? '回答正确。' : '回答正確。'
+        feedbackEn = 'Correct.'
       } else {
         if (!evaluation) throw new Error('AI grading result is incomplete.')
         score = Math.max(0, Math.min(item.points, Number(evaluation.score) || 0))
         feedbackZhTw = String(evaluation.feedback_zh_tw || '')
         feedbackEn = String(evaluation.feedback_en || '')
-      }
-      if (item.type === 'fill_blank') {
-        const submitted = normalizedAnswer(answer.answer_text || '')
-        if ((key.accepted_answers || []).some((value: string) => normalizedAnswer(value) === submitted)) score = item.points
       }
       score = Math.round(score * 100) / 100
       totalScore += score

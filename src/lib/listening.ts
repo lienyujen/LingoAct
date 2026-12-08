@@ -93,9 +93,9 @@ export async function uploadListeningScreenshot(sessionId: string, presenterToke
   return data.screenshotId as string
 }
 
-export async function listListeningClips(sessionId: string, presenterToken: string) {
+export async function listListeningClips(sessionId: string, presenterToken: string, clipId?: string) {
   const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
-    body: { action: 'list_listening_clips', sessionId, presenterToken },
+    body: { action: 'list_listening_clips', sessionId, presenterToken, clipId },
   })
   if (error) throw error
   return (data as { clips: PresenterListeningClip[] }).clips

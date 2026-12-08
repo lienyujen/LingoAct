@@ -7,6 +7,9 @@ import { hskActivityReference, hskOverLevelWords, hskSenseLevel } from '../supab
 import { hskReviewCeiling, hskSpokenText, hskStrictLevel, requireHskReview, reviewHsk } from '../supabase/functions/_shared/hsk-review.ts'
 
 registerHooks({ resolve(specifier, context, next) {
+  if (specifier === './classroom-sync.ts' && context.parentURL?.endsWith('/custom-quiz.ts')) {
+    return { url: 'data:text/javascript,export const notifyQuizScoreChanged=()=>{}', shortCircuit: true }
+  }
   return next(specifier.startsWith('npm:@supabase/supabase-js@') ? '@supabase/supabase-js' : specifier, context)
 } })
 const { generateCustomQuiz } = await import('../supabase/functions/_shared/custom-quiz.ts')
@@ -129,9 +132,21 @@ test('listening endpoint retries failed HSK checks and returns a teacher-visible
   globalThis.Deno = { env: { get: key => env[key] }, serve: callback => { handler = callback } }
   let generationCalls = 0
   let reviewCalls = 0
+  const cache = new Map()
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
     if (url.hostname === 'database.invalid') {
+      if (url.pathname.endsWith('/learning_translations')) {
+        const key = url.searchParams.get('source_hash')?.slice(3)
+        if (!init?.method || init.method === 'GET') return Response.json(cache.has(key) ? [cache.get(key)] : [])
+        const body = JSON.parse(init.body)
+        if (init.method === 'POST') {
+          cache.set(body.source_hash, body)
+          return Response.json({ claim_token: body.claim_token }, { status: 201 })
+        }
+        cache.set(key, { ...cache.get(key), ...body })
+        return new Response(null, { status: 204 })
+      }
       if (url.pathname.endsWith('/presenter_session_keys')) return Response.json([{ session_id: 'session' }])
       if (url.pathname.endsWith('/sessions')) return Response.json({ teaching_language: 'putonghua', level_framework: 'hsk', level_code: '1' })
       if (url.pathname.endsWith('/screenshots')) return Response.json([{ public_url: 'https://image.invalid/source.png' }])
@@ -156,7 +171,7 @@ test('listening endpoint retries failed HSK checks and returns a teacher-visible
     assert.equal(response.status, 422, result.message)
     assert.match(result.message, /未派送.*被字句/)
     assert.equal(generationCalls, 2)
-    assert.equal(reviewCalls, 2)
+    assert.equal(reviewCalls, 1)
   } finally {
     delete globalThis.Deno
   }
@@ -185,6 +200,50 @@ test('accepted reading preserves the official contextual band in its vocabulary 
     assert.deepEqual(passage.vocabulary.find(entry => entry.word === '会'), {
       word: '会', level: 3, pos: '名词', gloss: { en: 'meeting' }, hsk_contextual_level: 3,
     })
+  } finally {
+    delete globalThis.Deno
+  }
+})
+
+test('exact fill answers score locally, while non-matching variants still go to AI', async (t) => {
+  globalThis.Deno = { env: { get: key => ({ SUPABASE_URL: 'https://database.invalid', SUPABASE_SERVICE_ROLE_KEY: 'fixture', GEMINI_API_KEY: 'fixture' })[key] } }
+  let responses = ['学校', '饭馆']
+  let requests = []
+  const saved = {}
+  t.mock.method(globalThis, 'fetch', async (raw, init) => {
+    const url = new URL(raw)
+    if (url.hostname !== 'database.invalid') {
+      const { contents } = JSON.parse(init.body)
+      requests.push(JSON.parse(contents[0].parts[0].text).items.map(item => item.item_id))
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        evaluations: [{ item_id: 'i2', score: 40, feedback_zh_tw: '意思相近。', feedback_en: 'Close in meaning.' }],
+      }) }] } }] })
+    }
+    const table = url.pathname.split('/').at(-1)
+    if (url.pathname.includes('/realtime/')) return Response.json({ success: true })
+    if (init.method === 'PATCH') {
+      saved[table + ':' + (url.searchParams.get('id') || '')] = JSON.parse(init.body)
+      return new Response(null, { status: 204 })
+    }
+    return Response.json({
+      quiz_attempts: { id: 'attempt', quiz_id: 'quiz', question_id: 'question', participant_id: 'learner' },
+      quizzes: { graded: true, requested_type: 'fill_blank', session_id: 'class', direction: '' },
+      sessions: { teaching_language: 'putonghua', guidance_language: 'zh-CN', level_framework: 'hsk', level_code: '2' },
+      quiz_items: [1,2].map(i => ({ id: 'i'+i, type: 'fill_blank', prompt_text: '他去哪里？', points: 50 })),
+      quiz_item_answers: responses.map((answer_text,i) => ({ id:'a'+(i+1), item_id:'i'+(i+1), answer_text })),
+      quiz_item_keys: ['学校','饭馆'].map((answer,i) => ({ item_id:'i'+(i+1), accepted_answers:[answer] })),
+    }[table] || [])
+  })
+  try {
+    const { gradeCustomQuizAttempt } = await import('../supabase/functions/_shared/custom-quiz.ts')
+    await gradeCustomQuizAttempt('attempt')
+    assert.deepEqual(requests, [])
+    assert.equal(saved['quiz_attempts:eq.attempt'].total_score, 100)
+    assert.equal(saved['quiz_item_answers:eq.a1'].feedback.zh_cn, '回答正确。')
+    responses = ['学校', '饭店']
+    await gradeCustomQuizAttempt('attempt')
+    assert.deepEqual(requests, [['i2']])
+    assert.equal(saved['quiz_attempts:eq.attempt'].total_score, 90)
   } finally {
     delete globalThis.Deno
   }

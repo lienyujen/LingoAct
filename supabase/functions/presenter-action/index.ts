@@ -1,4 +1,5 @@
-import { hskProtectSpeakerNames, hskReviewCeiling, hskSpokenText, hskStrictLevel, requireHskReview, reviewHsk } from '../_shared/hsk-review.ts'
+import { reviewListeningScript, requireListeningReview } from '../_shared/listening-review.ts'
+import { hskReviewCeiling, hskStrictLevel, requireHskReview, reviewHsk } from '../_shared/hsk-review.ts'
 import { hotspotAreas, hotspotHits } from '../_shared/hotspot-scoring.ts'
 import type { HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { guoyuSchoolAnnotationScope, parseGuoyuSchoolAnnotation } from '../_shared/guoyu-school-readings.ts'
@@ -18,7 +19,7 @@ import { corsHeaders, jsonResponse, errorDetail } from '../_shared/ai.ts'
 import { attachBoardUrls, BOARD_KINDS } from '../_shared/board.ts'
 const boardKinds = new Set<string>(BOARD_KINDS)
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
-import { dispatchLevelCode, levelInstruction, resolveLevel } from '../_shared/proficiency.ts'
+import { dispatchLevelCode, levelInstruction, resolveLevel, tbclLevelOf } from '../_shared/proficiency.ts'
 import { describePictureSource, drawPicture, drawingPrompt, planPictureStory } from '../_shared/picture.ts'
 import { composeSentenceWall } from '../_shared/sentence-wall.ts'
 import { classFeedbackSettings } from '../_shared/feedback-language.ts'
@@ -1238,7 +1239,6 @@ Deno.serve(async (req) => {
       }
       let sourceUrl = ''
       let sourceText = ''
-      let listeningReviewText = ''
       let knownSpeakers: unknown
       let extraInstruction = ''
       let replayLimit: number | null = null
@@ -1262,7 +1262,6 @@ Deno.serve(async (req) => {
         }
         sourceText = clip.transcript
         knownSpeakers = clip.voices?.speakers
-        listeningReviewText = hskProtectSpeakerNames(hskSpokenText(clip.transcript, knownSpeakers), knownSpeakers)
         extraInstruction = [
           'This is a LISTENING comprehension test. The learners hear the passage read aloud and never see it written down.',
           'Every question must be answerable from hearing alone. Do not ask about spelling, individual characters, punctuation or page layout, and do not tell the learner to "read" anything.',
@@ -1296,6 +1295,7 @@ Deno.serve(async (req) => {
         sourceUrl: sourceUrl || undefined,
         sourceText: sourceText || undefined,
         knownSpeakers,
+        listeningSource: fromListening,
         extraInstruction: [classInstruction, extraInstruction].filter(Boolean).join('\n'),
         teachingLanguage: resolveTrack(classRow?.teaching_language).promptLanguage,
         teachingTrack: classRow?.teaching_language,
@@ -1308,7 +1308,11 @@ Deno.serve(async (req) => {
       })
 
       const hskReviewLevel = hskStrictLevel(classRow?.level_framework, classRow?.level_code)
-      if (fromListening && hskReviewLevel) requireHskReview(await reviewHsk(listeningReviewText, hskReviewLevel))
+      const listeningFramework = classRow?.level_framework
+      const listeningLevel = hskReviewLevel || tbclLevelOf(listeningFramework, classRow?.level_code)
+      if (fromListening && listeningLevel) {
+        requireListeningReview(listeningFramework, await reviewListeningScript(supabase, sessionId, listeningFramework, listeningLevel, sourceText, knownSpeakers))
+      }
       const checkedQuiz = hskReviewLevel ? await generateQuiz() : null
 
       const stoppedAt = new Date().toISOString()
@@ -2087,12 +2091,13 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'list_listening_clips') {
-      const { data: clips, error: listError } = await supabase
+      const query = supabase
         .from('listening_clips')
         .select('*')
         .eq('session_id', sessionId)
         .order('created_at', { ascending: false })
-        .limit(50)
+      if (validUuid(input.clipId)) query.eq('id', input.clipId)
+      const { data: clips, error: listError } = await query.limit(50)
       if (listError) throw listError
       return jsonResponse({ clips: clips || [] })
     }
@@ -2173,12 +2178,16 @@ Deno.serve(async (req) => {
 
       const title = activityTitle(await sessionTrack(), readAloud ? 'pronunciation' : 'listening', readAloud ? '朗讀發音' : '聽力')
       const translations = {}
-      if (await sessionTrack() === 'putonghua') {
+      if (['putonghua', 'huayu'].includes(await sessionTrack() || '')) {
         const { data: settings, error } = await supabase.from('sessions')
           .select('level_framework, level_code').eq('id', sessionId).single()
         if (error) throw error
-        const level = hskStrictLevel(settings.level_framework, settings.level_code)
-        if (level) requireHskReview(await reviewHsk([hskProtectSpeakerNames(hskSpokenText(clip.transcript, clip.voices?.speakers), clip.voices?.speakers), audioOnly || readAloud ? '' : promptText].join('\n'), level))
+        const framework = settings.level_framework
+        const level = hskStrictLevel(framework, settings.level_code) || tbclLevelOf(framework, settings.level_code)
+        if (level) {
+          requireListeningReview(framework, await reviewListeningScript(supabase, sessionId, framework, level, clip.transcript, clip.voices?.speakers))
+          if (framework === 'hsk' && !audioOnly && !readAloud) requireHskReview(await reviewHsk(promptText, level))
+        }
       }
 
       const { error: stopError } = await stopActiveQuestions(supabase, sessionId, new Date().toISOString())
@@ -3672,7 +3681,7 @@ Deno.serve(async (req) => {
   } catch (error) {
     const detail = errorDetail(error, 'Presenter action failed.')
     console.error('presenter-action failed', detail)
-    if (detail.startsWith('未派送：内容未通过 HSK') || detail.startsWith('HSK ')) return jsonResponse({ message: detail }, 422)
+    if (detail.startsWith('未派送：内容未通过 HSK') || detail.startsWith('HSK ') || detail.startsWith('TBCL ')) return jsonResponse({ message: detail }, 422)
     if (/Only HTTP/.test(detail)) return jsonResponse({ message: '網址格式不正確，僅支援 http 或 https。' }, 400)
     if (/Gemini quiz generation failed \(429\)/.test(detail)) return jsonResponse({ message: 'AI 出題服務目前忙碌或已達速率限制，請稍候再試。' }, 429)
     if (/Gemini quiz generation failed \((500|502|503|504)\)/.test(detail)) return jsonResponse({ message: 'AI 出題服務暫時異常，系統已自動重試；請稍候再派送一次。' }, 502)

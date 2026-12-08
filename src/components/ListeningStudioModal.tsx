@@ -268,8 +268,6 @@ export function ListeningStudioModal({
     return () => { cancelled = true }
   }, [open, approvedTranscript, transcript, sessionId, presenterToken])
 
-  if (!open) return null
-
   async function readImage(file: File) {
     setError('')
     setBusy(t('readingShot'))
@@ -330,6 +328,8 @@ export function ListeningStudioModal({
     }).catch(() => { if (!cancelled) setLibraryError(true) })
     return () => { cancelled = true }
   }, [open, libraryOpen, sessionId, presenterToken])
+
+  if (!open) return null
 
   function switchSource(next: typeof source) {
     if (next === source) return

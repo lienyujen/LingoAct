@@ -70,91 +70,20 @@ jobs:
     needs: prepare
     if: always() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')
     name: Build ${{ matrix.label }}
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     strategy:
       # Neither platform is worth publishing on its own, but one failing should
       # still leave the other downloadable rather than cancelled.
       fail-fast: false
       matrix:
         include:
-          - label: Windows SC
-            os: windows-latest
-            profile: sc
-            product: LingoAct-SC
-            target: --win zip --x64
-            artifact: LingoAct-SC.zip
           - label: macOS SC
             os: macos-latest
             profile: sc
             product: LingoAct-SC
             target: --mac dmg --universal
             artifact: LingoAct-SC.dmg
-          - label: Windows Huayu
-            os: windows-latest
-            profile: huayu
-            product: LingoAct-Huayu
-            target: --win zip --x64
-            artifact: LingoAct-Huayu.zip
-          - label: Windows Full
-            os: windows-latest
-            profile: full
-            product: LingoAct
-            target: --win zip --x64
-            artifact: LingoAct-Full.zip
-          - label: Windows Japanese
-            os: windows-latest
-            profile: japanese
-            product: LingoAct-JP
-            target: --win zip --x64
-            artifact: LingoAct-JP.zip
-          - label: macOS Japanese
-            os: macos-latest
-            profile: japanese
-            product: LingoAct-JP
-            target: --mac dmg --universal
-            artifact: LingoAct-JP.dmg
-          - label: Windows English
-            os: windows-latest
-            profile: english
-            product: LingoAct-English
-            target: --win zip --x64
-            artifact: LingoAct-English.zip
-          - label: macOS English
-            os: macos-latest
-            profile: english
-            product: LingoAct-English
-            target: --mac dmg --universal
-            artifact: LingoAct-English.dmg
-          - label: Windows TC
-            os: windows-latest
-            profile: ncacls
-            product: LingoAct-TC
-            target: --win zip --x64
-            artifact: LingoAct-TC.zip
-          - label: Windows Guoyu
-            os: windows-latest
-            profile: guoyu
-            product: LingoAct-Guoyu
-            target: --win zip --x64
-            artifact: LingoAct-Guoyu.zip
-          - label: macOS Guoyu
-            os: macos-latest
-            profile: guoyu
-            product: LingoAct-Guoyu
-            target: --mac dmg --universal
-            artifact: LingoAct-Guoyu.dmg
-          - label: macOS Huayu
-            os: macos-latest
-            profile: huayu
-            product: LingoAct-Huayu
-            target: --mac dmg --universal
-            artifact: LingoAct-Huayu.dmg
-          - label: macOS TC
-            os: macos-latest
-            profile: ncacls
-            product: LingoAct-TC
-            target: --mac dmg --universal
-            artifact: LingoAct-TC.dmg
+
     steps:
       - name: Checkout
         if: (github.event_name == 'push' || inputs.platform == 'all' || matrix.os == 'macos-latest') && (inputs.edition != 'languages' || matrix.profile != 'full') && (inputs.edition != 'english' || matrix.profile == 'english') && (inputs.edition != 'japanese' || matrix.profile == 'japanese') && (inputs.edition != 'guoyu' || matrix.profile == 'guoyu') && (inputs.edition != 'mandarin' || contains(fromJSON('["huayu","sc","ncacls"]'), matrix.profile)) && (inputs.edition != 'hsk' || contains(fromJSON('["huayu","sc"]'), matrix.profile))

@@ -5012,6 +5012,10 @@ h2 {
   width: 100%;
 }
 
+.backend-deploy-error {
+  overflow-wrap: anywhere;
+}
+
 .deploy-steps {
   display: flex;
   flex-direction: column;

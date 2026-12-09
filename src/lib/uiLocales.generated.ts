@@ -28,6 +28,18 @@ export const uiLocales: Record<string, { "zh-CN": string; en: string }> = {
     "zh-CN": "请填入 Supabase 访问令牌。",
     "en": "Please enter your Supabase access token."
   },
+  "權杖無效或已過期。": {
+    "zh-CN": "访问令牌无效或已过期。",
+    "en": "The access token is invalid or has expired."
+  },
+  "權杖權限不足，請確認已勾選 Edge Functions 的寫入權限。": {
+    "zh-CN": "访问令牌权限不足，请检查是否已授予 Edge Functions 写入权限。",
+    "en": "The access token lacks permission. Check that it has Edge Functions write access."
+  },
+  "找不到這個專案，請確認專案識別碼。": {
+    "zh-CN": "找不到此项目，请检查项目 ID。",
+    "en": "Project not found. Check the project reference."
+  },
   "建立資料表與儲存空間": {
     "zh-CN": "创建数据表与存储空间",
     "en": "Create tables and storage"

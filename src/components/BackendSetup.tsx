@@ -1,5 +1,5 @@
 import { uiText } from '../lib/uiText'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { SystemLanguageSelector } from './SystemLanguageSelector'
 import { ArrowSquareOut, CheckCircle, CircleDashed, CircleNotch, FloppyDisk, HardDrives, Key, Rocket, XCircle } from '@phosphor-icons/react'
 import { backendConfig, clearBackendConfig, requireSupabase, saveBackendConfig, testBackendConfig } from '../lib/supabase'
@@ -31,20 +31,31 @@ export function BackendSetup({ onCancel }: Props) {
   const [reurlKey, setReurlKey] = useState('')
   const [steps, setSteps] = useState<DeployStep[]>([])
   const [deploying, setDeploying] = useState(false)
+  const [deployError, setDeployError] = useState<{ reason: string; step?: string } | null>(null)
+  const deployErrorRef = useRef<HTMLParagraphElement>(null)
   const [ownerKey, setOwnerKeyState] = useState(getOwnerKey())
   const [ownerNotice, setOwnerNotice] = useState('')
 
   const cleanRef = normalizeRef(ref)
 
+  useEffect(() => {
+    if (!deployError) return
+    const alert = deployErrorRef.current
+    alert?.focus({ preventScroll: true })
+    alert?.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }, [deployError])
+
   async function deployBackend() {
     setError('')
     setNotice('')
+    setSteps([])
+    setDeployError(null)
     if (!REF_PATTERN.test(cleanRef)) {
-      setError('請先填入正確的專案識別碼。')
+      setDeployError({ reason: '請先填入正確的專案識別碼。' })
       return
     }
     if (!token.trim()) {
-      setError('請填入 Supabase 存取權杖。')
+      setDeployError({ reason: '請填入 Supabase 存取權杖。' })
       return
     }
 
@@ -70,12 +81,12 @@ export function BackendSetup({ onCancel }: Props) {
       try {
         tokenCheck = await checkToken(cleanRef, token.trim())
       } catch {
-        setError('無法連線到 Supabase 管理 API，請確認網路連線。')
+        setDeployError({ reason: '無法連線到 Supabase 管理 API，請確認網路連線。' })
         setSteps([])
         return
       }
       if (!tokenCheck.ok) {
-        setError(tokenCheck.message)
+        setDeployError({ reason: tokenCheck.message })
         setSteps([])
         return
       }
@@ -100,24 +111,20 @@ export function BackendSetup({ onCancel }: Props) {
         () => verifyPublicAccess(cleanRef, key.trim()),
       ]
 
-      let failed = false
       for (const [index, task] of tasks.entries()) {
         advance(index, 'running')
         try {
           await task()
           advance(index, 'done')
         } catch (caught) {
-          advance(index, 'failed', caught instanceof Error ? caught.message : '失敗')
-          failed = true
-          break
+          const reason = caught instanceof Error ? caught.message : '失敗'
+          advance(index, 'failed', reason)
+          setDeployError({ reason, step: plan[index].slug })
+          return
         }
       }
-      if (failed) {
-        setError('部署中斷。修正上面的問題後可以再按一次 —— 重跑是安全的，已完成的部分會保持原狀。')
-      } else {
-        setNotice('後端部署完成，測試連線後即可儲存。')
-        setToken('')
-      }
+      setNotice('後端部署完成，測試連線後即可儲存。')
+      setToken('')
     } finally {
       setDeploying(false)
     }
@@ -354,6 +361,13 @@ export function BackendSetup({ onCancel }: Props) {
             {deploying ? <CircleNotch className="spin" size={17} /> : <Rocket size={17} />}
             {deploying ? uiText("部署中...") : uiText("開始自動部署")}
           </button>
+
+          {deployError && (
+            <p className="error backend-deploy-error" role="alert" tabIndex={-1} ref={deployErrorRef}>
+              {deployError.step && <><strong>{uiText(deployError.step)}</strong><br /></>}
+              {uiText(deployError.reason)}
+            </p>
+          )}
 
           {!canDeployBackend && <p className="field-hint">{uiText("自動部署只能在 LingoAct 桌面版使用。")}</p>}
 

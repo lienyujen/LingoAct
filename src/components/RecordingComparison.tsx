@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import type { AudioResponse } from '../types'
 import { classroomMessage } from '../lib/classroomMessages'
 import { RecordingPlayer } from './RecordingPlayer'
@@ -11,6 +12,7 @@ export function RecordingComparison({ response, locale, student = false }: { res
     <details><summary>{classroomMessage(locale, 'firstAttempt')}</summary>
       <RecordingPlayer recording={previous} locale={locale} student={student} />
       {previous.analysis_json && <p>{previous.analysis_json.summary}</p>}
+      <PronunciationFeedback analysis={previous.analysis_json} locale={locale} />
     </details>
   </section>
 }

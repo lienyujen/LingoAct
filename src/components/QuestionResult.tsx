@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { MandarinOralFeedback } from './MandarinOralFeedback'
 import { ReadingEvidenceComparison } from './ReadingEvidence'
 import { activityNotice, classroomMessage } from '../lib/classroomMessages'
@@ -927,6 +928,7 @@ export function QuestionResult(props: Props) {
                           <div><strong>{t('audioCompleteness')}</strong><p>{result.completeness}</p></div>
                         </div>
                       )}
+                      <PronunciationFeedback analysis={result} locale={locale} />
                       <div className="audio-feedback-section"><strong>{t('audioStrengths')}</strong><ul>{result.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <div className="audio-feedback-section"><strong>{t('audioImprovements')}</strong><ul>{result.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <details><summary>{t('seeTranscript')}</summary><p>{result.transcript || t('noSpeechFound')}</p></details>

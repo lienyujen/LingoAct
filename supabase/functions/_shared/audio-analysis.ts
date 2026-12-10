@@ -24,12 +24,42 @@ const audioAnalysisCoreSchema = {
   ],
 }
 
-function audioAnalysisSchema(mandarinOral: boolean) {
-  const core = mandarinOral ? {
+const estimatedScore = { type: ['integer', 'null'], minimum: 0, maximum: 100 }
+const pronunciationProperties = {
+  reference_text: { type: ['string', 'null'] },
+  accuracy: estimatedScore,
+  fluency: estimatedScore,
+  prosody: estimatedScore,
+  observations: {
+    type: 'array',
+    maxItems: 6,
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        excerpt: { type: 'string' },
+        observation: { type: 'string' },
+        practice: { type: 'string' },
+      },
+      required: ['excerpt', 'observation', 'practice'],
+    },
+  },
+}
+
+function audioAnalysisSchema(mandarinOral: boolean, mandarinReadAloud: boolean) {
+  const extraProperties = mandarinReadAloud
+    ? { pronunciation: {
+      type: 'object',
+      additionalProperties: false,
+      properties: pronunciationProperties,
+      required: Object.keys(pronunciationProperties),
+    } }
+    : mandarinOral ? { text_type: { type: 'string' } } : {}
+  const core = {
     ...audioAnalysisCoreSchema,
-    properties: { ...audioAnalysisCoreSchema.properties, text_type: { type: 'string' } },
-    required: [...audioAnalysisCoreSchema.required, 'text_type'],
-  } : audioAnalysisCoreSchema
+    properties: { ...audioAnalysisCoreSchema.properties, ...extraProperties },
+    required: [...audioAnalysisCoreSchema.required, ...Object.keys(extraProperties)],
+  }
   return {
     ...core,
     properties: {
@@ -55,6 +85,13 @@ const mandarinOralFeedback = [
   'relevance（情境與內容）：說明回答貼不貼題，以及信息與說話對象、場合及語氣是否合適。依照題目實際提供的情境評估。',
   'text_type（語篇型態）：描述錄音中實際聽到的語言單位，例如片語、單句、連貫的句子或段落，並說明內容如何串起來。按這次的任務評估，不以長度本身給分。',
   'strengths 引用能可靠聽出的具體用語或做法。improvements 提供一至兩個下一次能做到的小步驟，可給一個追問讓學生延伸原意。limitations 指出這一題未能觀察到的能力，並說明評語只反映這段錄音。整體分數只用於這一題的課堂表現；輸出限於本題的證據，不推定正式口試等級、其他情境下的能力或課程分級之間的對應。',
+].join('\n')
+
+const mandarinReadAloudFeedback = [
+  '這是華語朗讀練習。以教師提供的朗讀原文為準，只引用確定要朗讀的段落，排除題目指示和練習重點。有截圖且題目文字沒有原文時，只摘錄截圖中明確指定的文字。reference_text 保留原文的字形，不翻譯。無法確認時填 null，不以逐字稿代替原文，也不判斷漏讀或加讀。',
+  '從實際錄音估計 accuracy（聲母、韻母與讀音準確度）、fluency（語速、停頓與連貫性）、prosody（聲調與句子韻律）。分項是 0 到 100 的教學用估計。聽不清楚或缺乏足夠證據的分項填 null 並在 limitations 說明。可接受的地區口音、自然變調和輕聲不扣分。',
+  'observations 依錄音順序最多列六個可辨識、可練習的片段。excerpt 引用原文對應的字詞；沒有原文才引用確實聽到的內容。observation 說明具體聽到的讀音、停頓、漏讀或加讀，practice 給出能立即試做的練法。只有逐字稿有差異時，不可判為發音錯誤。聽不清楚時不猜測或補足例子。',
+  'relevance 說明與原文的一致性，completeness 說明是否讀完。translations.en 裡的 pronunciation 只翻譯 observation 和 practice，保留原文、片段、分數和片段順序。',
 ].join('\n')
 
 function bytesToBase64(bytes: Uint8Array) {
@@ -117,7 +154,13 @@ export async function analyzeAudioResponse(input: {
   // learned as an additional language, since the server stores the teaching track.
   const mandarinOral = input.mode === 'oral_response'
     && ['huayu', 'putonghua'].includes(input.feedbackSettings?.teaching_language || '')
-  const modeInstruction = input.mode === 'pronunciation'
+  // system_language is set by Huayu, SC and TC when they create a class.
+  const mandarinReadAloud = input.mode === 'pronunciation'
+    && Boolean(input.feedbackSettings?.system_language)
+    && ['huayu', 'putonghua'].includes(input.feedbackSettings?.teaching_language || '')
+  const modeInstruction = mandarinReadAloud
+    ? mandarinReadAloudFeedback
+    : input.mode === 'pronunciation'
     ? `這是發音正確度評測。應朗讀的內容就是${source}所指定的文字，請以它為準，再自動辨識錄音語言，評估讀音、流暢度、漏讀、誤讀與可理解度。relevance 請描述錄音與指定朗讀內容的一致性，completeness 請描述是否完整朗讀。`
     : mandarinOral ? `先從${source}辨認題目。\n${mandarinOralFeedback}` : `這是口語回應評測。先從${source}判讀問題，再自動辨識錄音語言，評估回答與問題的關聯性、表達清楚度與內容完整度；不要把口音本身視為錯誤。`
 
@@ -144,12 +187,31 @@ export async function analyzeAudioResponse(input: {
       }],
       generationConfig: {
         thinkingConfig: geminiThinkingConfig('realtime'),
-        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema(mandarinOral) } },
+        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema(mandarinOral, mandarinReadAloud) } },
       },
     }), 'realtime', { primaryTimeoutMs: 25_000, fallbackTimeoutMs: 25_000 })
   const output = extractText(await response.json())
   if (!output) throw new Error('Gemini returned no audio analysis.')
-  return JSON.parse(output)
+  const analysis = JSON.parse(output)
+  const pronunciation = analysis.pronunciation
+  const english = analysis.translations?.en
+  if (pronunciation && english) {
+    const translatedObservations = english.pronunciation?.observations
+    // The translation can localize the advice while the evidence and scores
+    // come from the same assessment in every interface language.
+    english.pronunciation = {
+      ...pronunciation,
+      observations: pronunciation.observations.map((item: { excerpt: string; observation: string; practice: string }, index: number) => {
+        const translated = translatedObservations?.[index]
+        return {
+          excerpt: item.excerpt,
+          observation: translated?.observation || item.observation,
+          practice: translated?.practice || item.practice,
+        }
+      }),
+    }
+  }
+  return analysis
 }
 
 export async function removeRecording(storagePath: string) {

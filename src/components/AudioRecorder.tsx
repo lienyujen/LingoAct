@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { MandarinOralFeedback } from './MandarinOralFeedback'
 import { recordingLimitMs } from '../../supabase/functions/_shared/recording-limits'
 import { RecordingComparison } from './RecordingComparison'
@@ -173,6 +174,7 @@ export function AudioRecorder({ busy, question, response, onSubmit, onDiscard, l
                 <div><strong>{participantText(locale, 'completeness')}</strong><p>{analysis.completeness}</p></div>
               </div>
             )}
+            <PronunciationFeedback analysis={originalAnalysis} locale={locale} translated={analysis} />
             <div className="audio-feedback-section"><strong>{participantText(locale, 'doneWell')}</strong><ul>{analysis.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <div className="audio-feedback-section"><strong>{participantText(locale, 'nextStep')}</strong><ul>{analysis.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <details><summary>{participantText(locale, 'transcript')}</summary><p>{analysis.transcript || participantText(locale, 'noTranscript')}</p></details>

@@ -1,3 +1,5 @@
+import { classroomMessage } from '../lib/classroomMessages'
+import { PronunciationFeedback } from '../components/PronunciationFeedback'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowsClockwise, BookOpen, ChartLineUp, ChatText, CircleNotch, Clock, DownloadSimple, ListChecks, Users } from '@phosphor-icons/react'
@@ -446,7 +448,12 @@ export function SessionReportPage() {
                       <td>{meta ? `${meta.number}．${meta.type}` : '—'}</td>
                       <td>{response.participant_name}</td>
                       <td>{response.detected_language || '—'}<br />{typeof response.score === 'number' ? t('points', { n: response.score }) : t('analysisIncomplete')}</td>
-                      <td>{item?.summary || response.error_message || '—'}</td>
+                      <td>{item?.summary || response.error_message || '—'}{item?.pronunciation && (
+                        <details>
+                          <summary>{classroomMessage(locale, 'pronunciationAnalysis')}</summary>
+                          <PronunciationFeedback analysis={stored} locale={locale} translated={item} />
+                        </details>
+                      )}</td>
                       <td>{item?.strengths.join(listJoin) || '—'}</td>
                       <td>{item?.improvements.join(listJoin) || '—'}</td>
                     </tr>

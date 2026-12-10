@@ -1,6 +1,19 @@
 // Reviewed Japanese product copy. Keep separate from generated catalogues so
 // regenerating another language cannot replace the wording used in class.
 export const teacherJapanese = {
+  hotspotLiveTally: "{people}人・ピン{pins}個",
+  hotspotLock: "ピンをロック",
+  hotspotUpdateFailed: "ピンまたは得点を更新できませんでした。もう一度お試しください。",
+  hotspotAreaInstructions: "ドラッグして加点エリアを設定します（{used}/{limit}）。ピンが入ったエリアごとに2点加算します。",
+  hotspotPreview: "加点のプレビュー",
+  hotspotConfirm: "ランキングに反映",
+  hotspotScoreSaved: "ランキングに反映しました",
+  hotspotAreas: "加点エリア",
+  hotspotArea: "エリア {n}",
+  hotspotRedraw: "描き直す",
+  hotspotRemoveArea: "削除",
+  hotspotAnonymousStudent: "学習者 {n}",
+  sortGroup: 'グループ',
   classAudioLibrary: 'この授業の音声', reuseClassAudio: '音声とスクリプトを再利用',
   noClassAudio: 'この授業にはまだ音声がありません。', classAudioLoadFailed: 'この授業の音声を読み込めませんでした。',
   listeningSourceText: 'リスニング教材の原文', listeningSourcePlaceholder: 'どの言語の文章でも貼り付けられます。',
@@ -127,6 +140,11 @@ export const workspaceJapanese = {
 }
 
 export const studentJapanese = {
+  pinsLiveInstructions: "ピンは最大{n}個まで置けます。ドラッグで移動、タップで削除できます。",
+  pinsLive: "ピンは先生の画面にリアルタイムで表示されます。",
+  pinsLocked: "ピンはロックされました。",
+  pinsSyncing: "ピンを同期しています…",
+  pinsSyncFailed: "ピンを同期できませんでした。もう一度お試しください。",
   typePoll: '投票', typePronunciation: '音読', typeOralResponse: '話して回答',
   revisionUnchanged: 'AIからこの下書きへの変更提案はありませんでした。', revisionAdded: '追加・変更した表現', revisionRemoved: '修正前の表現',
   writingHint: '各欄に入力して提出してください。先生の修正案やコメント、採点結果がある場合は、履歴で確認できます。',
@@ -159,6 +177,10 @@ export const studentJapanese = {
 }
 
 export const literalJapanese = {
+  "在 Google 圖片搜尋「{word}」（新分頁）": "Google 画像検索で「{word}」を検索（新しいタブ）",
+  "權杖無效或已過期。": "アクセストークンが無効か、有効期限が切れています。",
+  "權杖權限不足，請確認已勾選 Edge Functions 的寫入權限。": "アクセストークンの権限が不足しています。Edge Functionsへの書き込み権限を確認してください。",
+  "找不到這個專案，請確認專案識別碼。": "プロジェクトが見つかりません。プロジェクトIDを確認してください。",
   '全班參考時間': 'クラス全体の目安',
   '錄音由學生各自開始；此倒數為派送後的全班參考。': '録音は学習者ごとに開始します。この時計は配信後の目安です。',
   '發音': '発音',

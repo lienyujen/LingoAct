@@ -342,6 +342,14 @@ export type Answer = {
   submitted_at: string
 }
 
+export type PronunciationAnalysis = {
+  reference_text: string | null
+  accuracy: number | null
+  fluency: number | null
+  prosody: number | null
+  observations: { excerpt: string; observation: string; practice: string }[]
+}
+
 export type AudioAnalysis = {
   mode: 'pronunciation' | 'oral_response'
   detected_language: string
@@ -355,6 +363,7 @@ export type AudioAnalysis = {
   strengths: string[]
   improvements: string[]
   limitations: string[]
+  pronunciation?: PronunciationAnalysis
   translations?: Translated<Omit<AudioAnalysis, 'translations'>>
 }
 

@@ -448,7 +448,7 @@ const messages = {
     danmakuLoadFailed: '無法讀取彈幕資料。', danmakuUpdateFailed: '無法更新彈幕資料。',
     cloudUpdateFailed: '文字雲更新失敗：{message}',
     // 線上名單
-    sortEngagement: '參與積極度', sortName: '姓名', sortJoined: '加入順序',
+    sortEngagement: '參與積極度', sortName: '姓名', sortJoined: '加入順序', sortGroup: '組別',
     rosterNoRights: '這個場次沒有講者操作權限。', callOnFailed: '點名「{name}」失敗，請再試一次。',
     rosterTitle: '線上名單', closeRoster: '關閉線上名單',
     rosterCount: '線上 {online}／共 {total} 人', toggleSort: '切換排序',
@@ -978,7 +978,7 @@ const messages = {
     wordTimes: '{word}: {n} times',
     danmakuLoadFailed: 'The messages could not be read.', danmakuUpdateFailed: 'The messages could not be refreshed.',
     cloudUpdateFailed: 'The word cloud could not update: {message}',
-    sortEngagement: "Participation", sortName: 'Name', sortJoined: "Join order",
+    sortEngagement: "Participation", sortName: 'Name', sortJoined: "Join order", sortGroup: "Group",
     rosterNoRights: 'No teacher access for this class.', callOnFailed: 'Calling on {name} failed. Try again.',
     rosterTitle: "Student roster", closeRoster: "Close roster",
     rosterCount: '{online} of {total} online', toggleSort: 'Change the order',

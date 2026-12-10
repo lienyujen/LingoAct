@@ -191,6 +191,15 @@ export async function translateAudioFeedback(db: ReturnType<typeof getAdminClien
   if (locale === 'zh-TW' && /\p{Script=Han}/u.test(analysis.summary || '')) return response
   const sources: Record<string, TranslationSource> = {}
   const fields = ['summary', 'relevance', 'clarity', 'completeness', 'strengths', 'improvements', 'limitations', ...(analysis.text_type ? ['text_type'] : [])]
+  const prefix = 'audio:' + response.id + ':'
+  const observations: { excerpt: string; observation: string; practice: string }[] = analysis.pronunciation?.observations || []
+  const englishObservations = analysis.translations?.en?.pronunciation?.observations
+  for (const [index, item] of observations.entries()) {
+    for (const field of ['observation', 'practice'] as const) {
+      const source = explanationSource({ zh_tw: item[field], en: englishObservations?.[index]?.[field] })
+      if (source) sources[prefix + 'pronunciation:' + field + ':' + index] = source
+    }
+  }
   for (const field of fields) {
     const chinese = analysis[field], english = analysis.translations?.en?.[field]
     for (const [index, value] of (Array.isArray(chinese) ? chinese : [chinese]).entries()) {
@@ -205,6 +214,16 @@ export async function translateAudioFeedback(db: ReturnType<typeof getAdminClien
     localized[field] = Array.isArray(analysis[field])
       ? analysis[field].map((value: string, index: number) => values['audio:' + response.id + ':' + field + ':' + index] || value)
       : values['audio:' + response.id + ':' + field + ':0'] || analysis[field]
+  }
+  if (analysis.pronunciation) {
+    localized.pronunciation = {
+      ...analysis.pronunciation,
+      observations: observations.map((item, index) => ({
+        excerpt: item.excerpt,
+        observation: values[prefix + 'pronunciation:observation:' + index] || item.observation,
+        practice: values[prefix + 'pronunciation:practice:' + index] || item.practice,
+      })),
+    }
   }
   return { ...response, analysis_json: { ...analysis, translations: { ...translations, [key]: localized } } }
 }

@@ -140,3 +140,53 @@ test('spoken Picture Talk reaches the Mandarin rubric with both the picture and 
   globalThis.Deno = savedDeno
  }
 })
+
+test('structured read-aloud assessment is scoped to the Huayu, SC and TC classroom settings', async () => {
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
+ const pronunciation = {
+  reference_text: '你好。', accuracy: 90, fluency: 80, prosody: null,
+  observations: [{ excerpt: '你好', observation: '停頓較長。', practice: '連起來讀。' }],
+ }
+ let request
+ globalThis.fetch = async (_url, options) => {
+  request = JSON.parse(options.body)
+  const schema = request.generationConfig.responseFormat.text.schema
+  const payload = schema.properties.pronunciation ? {
+   pronunciation,
+   translations: { en: { pronunciation: {
+    reference_text: 'Hello.', accuracy: 0,
+    observations: [{ excerpt: 'Hello', observation: 'Long pause.', practice: 'Read the words together.' }],
+   } } },
+  } : {}
+  return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] })
+ }
+ const input = {
+  mode: 'pronunciation', promptText: '你󠄀好。', learningFocus: '聲調',
+  screenshotUrl: null, audioBytes: new Uint8Array([1, 2]), audioMimeType: 'audio/wav',
+ }
+ try {
+  for (const feedbackSettings of [tw, cn, { ...cn, system_language: 'en' }]) {
+   const result = await analyzeAudioResponse({ ...input, feedbackSettings })
+   const schema = request.generationConfig.responseFormat.text.schema
+   assert.ok(schema.required.includes('pronunciation'))
+   assert.ok(schema.properties.translations.properties.en.required.includes('pronunciation'))
+   assert.deepEqual(schema.properties.pronunciation.properties.prosody.type, ['integer', 'null'])
+   assert.equal(JSON.parse(request.contents[0].parts[0].text).presenter_question, '你好。')
+   assert.match(request.systemInstruction.parts[0].text, /只有逐字稿有差異時，不可判為發音錯誤/)
+   assert.equal(result.translations.en.pronunciation.reference_text, '你好。')
+   assert.equal(result.translations.en.pronunciation.accuracy, 90)
+   assert.equal(result.translations.en.pronunciation.prosody, null)
+   assert.deepEqual(result.translations.en.pronunciation.observations, [
+    { excerpt: '你好', observation: 'Long pause.', practice: 'Read the words together.' },
+   ])
+  }
+  for (const feedbackSettings of [{ ...tw, system_language: null }, { teaching_language: 'en' }, { teaching_language: 'ja' }, { teaching_language: 'guoyu' }]) {
+   await analyzeAudioResponse({ ...input, feedbackSettings })
+   assert.equal(request.generationConfig.responseFormat.text.schema.properties.pronunciation, undefined)
+  }
+ } finally {
+  globalThis.fetch = savedFetch
+  globalThis.Deno = savedDeno
+ }
+})

@@ -664,6 +664,7 @@ export const scPresenterMessages: Record<string, string> = {
   "sortEngagement": "参与积极度",
   "sortName": "姓名",
   "sortJoined": "加入顺序",
+  "sortGroup": "组别",
   "rosterNoRights": "这个课堂没有教师操作权限。",
   "callOnFailed": "点名“{name}”失败，请再试一次。",
   "rosterTitle": "在线名单",

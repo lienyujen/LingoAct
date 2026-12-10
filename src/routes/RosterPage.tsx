@@ -21,6 +21,7 @@ import type { ParticipationRow } from '../lib/participation'
 import type {
   Answer,
   BoardPost,
+  ClassroomGroup,
   FileResponse,
   Message,
   Participant,
@@ -38,12 +39,14 @@ import {
 } from '../lib/presenterI18n'
 import type { PresenterMessageKey } from '../lib/presenterI18n'
 
-type SortMode = 'engagement' | 'name' | 'joined'
+const sortModes = ['engagement', 'name', 'joined', 'group'] as const
+type SortMode = typeof sortModes[number]
 
 const sortLabels: Record<SortMode, PresenterMessageKey> = {
   engagement: 'sortEngagement',
   name: 'sortName',
   joined: 'sortJoined',
+  group: 'sortGroup',
 }
 
 function minutes(ms: number) {
@@ -59,6 +62,7 @@ type RosterRow = {
   name: string
   studentNo: string
   unit: string
+  group?: ClassroomGroup & { order: number }
   // Null for a name on the list that nobody has joined under.
   participation: ParticipationRow | null
   online: boolean
@@ -253,6 +257,8 @@ export function RosterPage() {
     return totals
   }, [points])
 
+  const groupState = session?.classroom_groups
+
   const rows = useMemo(() => {
     const computed = participationRows({
       participants,
@@ -265,6 +271,7 @@ export function RosterPage() {
       boardPosts,
     }, t)
     const byParticipantId = new Map(computed.map((row) => [row.participant.id, row]))
+    const groupsById = new Map(groupState?.groups.map((group, order) => [group.id, { ...group, order }]))
     const liveIds = new Set(onlineClassIds(participants, onlineParticipantIds))
     const online = (participantId: string | null) => Boolean(participantId) && liveIds.has(participantId as string)
 
@@ -276,12 +283,15 @@ export function RosterPage() {
       onRoster: boolean,
       key: string,
     ): RosterRow => {
-      const awards = pointsByParticipant.get(participation?.participant.id || '')
+      const participantId = participation?.participant.id || ''
+      const awards = pointsByParticipant.get(participantId)
+      const groupId = groupState?.members[participantId]
       return {
         key,
         name,
         studentNo,
         unit,
+        group: groupId ? groupsById.get(groupId) : undefined,
         participation,
         online: online(participation?.participant.id || null),
         onRoster,
@@ -317,7 +327,7 @@ export function RosterPage() {
   // boardPosts belongs here: the cards arrive from their own call, so a memo
   // that did not watch them left 未作答 wrong until something else happened to
   // change and force a recompute.
-  }, [answers, boardPosts, events, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, t, uploadMarks])
+  }, [answers, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, t, uploadMarks])
 
   const sortedRows = useMemo(() => {
     const scored = rows.some(row => row.score > 0)
@@ -334,6 +344,10 @@ export function RosterPage() {
       // and someone on the list who never turned up sinks furthest.
       if (a.online !== b.online) return a.online ? -1 : 1
       if (Boolean(a.participation) !== Boolean(b.participation)) return a.participation ? -1 : 1
+      if (sort === 'group') {
+        const order = (a.group?.order ?? Number.MAX_SAFE_INTEGER) - (b.group?.order ?? Number.MAX_SAFE_INTEGER)
+        return order || a.name.localeCompare(b.name, locale)
+      }
       if (sort === 'name') return a.name.localeCompare(b.name, 'zh-Hant')
       if (sort === 'joined') {
         const left = a.participation?.participant.joined_at || ''
@@ -345,7 +359,7 @@ export function RosterPage() {
       if (!scored) return a.name.localeCompare(b.name, 'zh-Hant')
       return b.score - a.score
     })
-  }, [rows, sort])
+  }, [locale, rows, sort])
 
   const onlineCount = sortedRows.filter((row) => row.online).length
   const raisedCount = sortedRows.filter((row) => row.participation?.participant.hand_raised_at).length
@@ -418,7 +432,7 @@ export function RosterPage() {
   }
 
   function cycleSort() {
-    setSort((current) => (current === 'engagement' ? 'name' : current === 'name' ? 'joined' : 'engagement'))
+    setSort(current => sortModes[(sortModes.indexOf(current) + 1) % sortModes.length])
   }
 
   return (
@@ -530,6 +544,7 @@ export function RosterPage() {
                 )}
                 <span className="roster-name">
                   {row.name}
+                  {row.group && <span role="img" aria-label={row.group.name} title={row.group.name}>{row.group.icon}</span>}
                   {/* A green tick means this line on the class list was claimed by
                       somebody who actually joined — the one thing a teacher is
                       scanning for when they take attendance. */}

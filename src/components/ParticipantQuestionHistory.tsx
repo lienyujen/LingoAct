@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { RecordingComparison } from './RecordingComparison'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { RecordingPlayer } from './RecordingPlayer'
@@ -312,6 +313,7 @@ export function ParticipantQuestionHistory({ analyses,
                         <RecordingComparison response={audio} locale={locale} student />
                         <RecordingPlayer recording={audio} locale={locale} student />
                         {audio.analysis_json?.summary && <p>{localizedFields(audio.analysis_json.translations, locale)?.summary || audio.analysis_json.summary}</p>}
+                        <PronunciationFeedback analysis={audio.analysis_json} locale={locale} translated={localizedFields(audio.analysis_json?.translations, locale)} />
                         {audio.transcript && <small>{participantText(locale, 'transcriptLabel')}{audio.transcript}</small>}
                       </div>
                     ) : answer && question.type !== 'hotspot' ? (

@@ -11,10 +11,11 @@ import { recordingLimitMs } from '../supabase/functions/_shared/recording-limits
 import { recordingForClient } from '../supabase/functions/_shared/recording-results.ts'
 const require=createRequire(import.meta.url)
 function component(file,dependencies){const source=readFileSync(file,'utf8'),exports={};new Function('require','exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(name=>dependencies[name]||require(name),exports);return exports}
+const pronunciationFeedback = component('src/components/PronunciationFeedback.tsx', {'../lib/classroomMessages': { classroomMessage }}).PronunciationFeedback
 const Player=()=>null
-const comparison=component('src/components/RecordingComparison.tsx',{'../lib/classroomMessages':{classroomMessage},'./RecordingPlayer':{RecordingPlayer:Player}}).RecordingComparison
+const comparison=component('src/components/RecordingComparison.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, '../lib/classroomMessages':{classroomMessage},'./RecordingPlayer':{RecordingPlayer:Player}}).RecordingComparison
 const oralFeedback=component('src/components/MandarinOralFeedback.tsx',{'../lib/classroomMessages':{classroomMessage}}).MandarinOralFeedback
-const recorder=component('src/components/AudioRecorder.tsx',{'./MandarinOralFeedback':{MandarinOralFeedback:oralFeedback},'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
+const recorder=component('src/components/AudioRecorder.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, './MandarinOralFeedback':{MandarinOralFeedback:oralFeedback},'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
 const analysis={score:82,summary:'发音清楚。',strengths:['声调正确。'],improvements:['注意语速。'],transcript:'你好。',detected_language:'zh',relevance:'切题',clarity:'清楚',completeness:'完整'}
 const response={id:'first',analysis_status:'success',analysis_json:analysis,score:82,attempt_number:1,duration_ms:2000}
 const render=(type='pronunciation',status='active',value=response)=>renderToStaticMarkup(createElement(recorder,{busy:false,question:{id:'q',type,status},response:value,onSubmit:async()=>{},onDiscard:async()=>{},locale:'zh-CN'}))
@@ -58,4 +59,20 @@ test('long annotation chunks retain exact Unicode text and context, with at most
  let active=0,peak=0;const parts=await annotateReadingChunks(text,async(chunk,context)=>{active++;peak=Math.max(peak,active);assert.ok(typeof context.preceding_context==='string');await new Promise(resolve=>setTimeout(resolve,2));active--;return chunk})
  assert.equal(parts.join(''),text);assert.equal(peak,2)
  await assert.rejects(annotateReadingChunks(text,async()=>{throw Error('partial annotation failed')}),/partial annotation failed/)
+})
+
+test('new pronunciation details display for both attempts while older recordings still render', () => {
+ const pronunciation = {
+  reference_text: '你好。', accuracy: 82, fluency: 0, prosody: null,
+  observations: [{ excerpt: '你好', observation: '语速偏快。', practice: '分开读两遍。' }],
+ }
+ const withDetails = { ...response, analysis_json: { ...analysis, pronunciation, limitations: ['背景噪音较大。'] } }
+ const output = render('pronunciation', 'active', {
+  ...withDetails, id: 'second', attempt_number: 2, previous_attempt: withDetails,
+ })
+ for (const text of ['发音分析（AI 估计）', '82/100', '0/100', '无法判断', '对照的朗读原文', '练习方法', '背景噪音较大。']) {
+  assert.ok(output.includes(text), text)
+ }
+ assert.equal(output.match(/发音分析/g)?.length, 2)
+ assert.doesNotMatch(render(), /发音分析/)
 })

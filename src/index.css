@@ -3385,6 +3385,15 @@ h2 {
   line-height: 1.5;
 }
 
+.pronunciation-feedback dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.pronunciation-feedback li p {
+  margin: 3px 0;
+}
+
 .audio-feedback-section ul {
   padding-left: 20px;
 }

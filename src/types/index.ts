@@ -342,19 +342,29 @@ export type Answer = {
   submitted_at: string
 }
 
-export type PronunciationAnalysis = {
-  reference_text: string | null
-  accuracy: number | null
-  fluency: number | null
-  prosody: number | null
-  observations: { excerpt: string; observation: string; practice: string }[]
-}
+export type ReadAloudFocus = 'reference' | 'stress' | 'pause' | 'long_vowel' | 'geminate' | 'moraic_n' | 'rhythm'
+export type PronunciationObservation = { excerpt: string; observation: string; practice: string }
+
+export type PronunciationAnalysis = { reference_text: string | null } & (
+  | {
+    kind?: undefined
+    accuracy: number | null
+    fluency: number | null
+    prosody: number | null
+    observations: PronunciationObservation[]
+  }
+  | {
+    kind: 'en' | 'ja'
+    audio_evidence: 'clear' | 'partly_unclear' | 'unintelligible_speech' | 'no_speech'
+    observations: (PronunciationObservation & { focus: ReadAloudFocus; status: 'heard' | 'needs_confirmation' })[]
+  }
+)
 
 export type AudioAnalysis = {
   mode: 'pronunciation' | 'oral_response'
   detected_language: string
   transcript: string
-  score: number
+  score: number | null
   summary: string
   relevance: string
   clarity: string

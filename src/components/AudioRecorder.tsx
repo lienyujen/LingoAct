@@ -163,7 +163,7 @@ export function AudioRecorder({ busy, question, response, onSubmit, onDiscard, l
                 <h3>{participantText(locale, 'personalAssessment')}</h3>
                 <p className="muted">{participantText(locale, 'detectedLanguage')}{analysis.detected_language}</p>
               </div>
-              <div className="audio-score"><strong>{analysis.score}</strong><span>{analysis.text_type ? classroomMessage(locale, 'oralClassroomScore') : participantText(locale, 'points')}</span></div>
+              {analysis.score !== null && <div className="audio-score"><strong>{analysis.score}</strong><span>{analysis.text_type ? classroomMessage(locale, 'oralClassroomScore') : participantText(locale, 'points')}</span></div>}
             </div>
             <p className="audio-feedback-summary">{analysis.summary}</p>
             <RecordingPlayer recording={response} locale={locale} student />

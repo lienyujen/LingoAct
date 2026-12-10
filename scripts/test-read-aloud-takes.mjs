@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 import ts from 'typescript'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { classroomMessage, activityNotice } from '../src/lib/classroomMessages.ts'
+import { classroomMessage, activityNotice, readAloudFocusLabel } from '../src/lib/classroomMessages.ts'
 import { readingQuizFailureMessage } from '../supabase/functions/_shared/reading-failure.ts'
 import { recordingLimitMs } from '../supabase/functions/_shared/recording-limits.ts'
 import { recordingForClient } from '../supabase/functions/_shared/recording-results.ts'
 const require=createRequire(import.meta.url)
 function component(file,dependencies){const source=readFileSync(file,'utf8'),exports={};new Function('require','exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(name=>dependencies[name]||require(name),exports);return exports}
-const pronunciationFeedback = component('src/components/PronunciationFeedback.tsx', {'../lib/classroomMessages': { classroomMessage }}).PronunciationFeedback
+const pronunciationFeedback = component('src/components/PronunciationFeedback.tsx', {'../lib/classroomMessages': { classroomMessage, readAloudFocusLabel }}).PronunciationFeedback
 const Player=()=>null
 const comparison=component('src/components/RecordingComparison.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, '../lib/classroomMessages':{classroomMessage},'./RecordingPlayer':{RecordingPlayer:Player}}).RecordingComparison
 const oralFeedback=component('src/components/MandarinOralFeedback.tsx',{'../lib/classroomMessages':{classroomMessage}}).MandarinOralFeedback
@@ -75,4 +75,23 @@ test('new pronunciation details display for both attempts while older recordings
  }
  assert.equal(output.match(/发音分析/g)?.length, 2)
  assert.doesNotMatch(render(), /发音分析/)
+})
+
+test('English and Japanese display their own qualitative observations and clearly flag uncertainty', () => {
+ for (const entry of [
+  { locale: 'en', kind: 'en', focus: 'stress', label: 'Stress', excerpt: 'Can you REcord this?', pending: 'Needs confirmation' },
+  { locale: 'ja', kind: 'ja', focus: 'geminate', label: '促音「っ」', excerpt: 'きって', pending: '要確認' },
+ ]) {
+  const pronunciation = {
+   kind: entry.kind, audio_evidence: 'unintelligible_speech', reference_text: entry.excerpt,
+   observations: [{ ...entry, status: 'needs_confirmation', observation: 'Unclear.', practice: 'Must not appear.' }],
+  }
+  const recording = { ...response, score: null, analysis_json: { ...analysis, score: null, pronunciation, limitations: [] } }
+  const markup = renderToStaticMarkup(createElement(recorder,{
+   busy: false, question: { id: 'q', type: 'pronunciation', status: 'active' },
+   response: recording, onSubmit: async () => {}, onDiscard: async () => {}, locale: entry.locale,
+  }))
+  for (const text of [entry.label, entry.excerpt, entry.pending]) assert.ok(markup.includes(text), text)
+  assert.doesNotMatch(markup, /Must not appear|audio-score|\/100/)
+ }
 })

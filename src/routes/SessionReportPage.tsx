@@ -447,10 +447,13 @@ export function SessionReportPage() {
                     <tr key={response.id}>
                       <td>{meta ? `${meta.number}．${meta.type}` : '—'}</td>
                       <td>{response.participant_name}</td>
-                      <td>{response.detected_language || '—'}<br />{typeof response.score === 'number' ? t('points', { n: response.score }) : t('analysisIncomplete')}</td>
+                      <td>{response.detected_language || '—'}<br />{typeof response.score === 'number' ? t('points', { n: response.score })
+                        : item?.pronunciation?.kind && item.pronunciation.audio_evidence !== 'clear'
+                          ? classroomMessage(locale, 'readAloudNeedsConfirmation')
+                          : t('analysisIncomplete')}</td>
                       <td>{item?.summary || response.error_message || '—'}{item?.pronunciation && (
                         <details>
-                          <summary>{classroomMessage(locale, 'pronunciationAnalysis')}</summary>
+                          <summary>{classroomMessage(locale, item.pronunciation.kind ? 'readAloudFeedback' : 'pronunciationAnalysis')}</summary>
                           <PronunciationFeedback analysis={stored} locale={locale} translated={item} />
                         </details>
                       )}</td>

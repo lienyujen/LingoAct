@@ -1,3 +1,4 @@
+import { readAloudFocusLabel } from './classroomMessages'
 import ExcelJS from 'exceljs'
 import type { QuestionAnalysis, SessionAnalysis, SessionMetrics, SessionReportData } from '../types'
 import { badgeText, buzzerWinsFrom, participationRows } from './participation'
@@ -473,16 +474,20 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '分析限制', key: 'limitations', width: 40 },
     ...(data.audioResponses.some(response => response.analysis_json?.pronunciation) ? [
       { header: '對照朗讀原文', key: 'referenceText', width: 55 },
+      { header: '發音觀察與練習', key: 'pronunciationObservations', width: 60 },
+    ] : []),
+    ...(data.audioResponses.some(response => response.analysis_json?.pronunciation && !response.analysis_json.pronunciation.kind) ? [
       { header: '發音準確度（AI 估計）', key: 'pronunciationAccuracy', width: 25 },
       { header: '流暢度（AI 估計）', key: 'pronunciationFluency', width: 22 },
       { header: '聲調與韻律（AI 估計）', key: 'pronunciationProsody', width: 25 },
-      { header: '發音觀察與練習', key: 'pronunciationObservations', width: 60 },
     ] : []),
     { header: '送出時間', key: 'submittedAt', width: 22 },
   ]
   for (const response of data.audioResponses) {
     const question = questionById.get(response.question_id)
     const item = response.analysis_json
+    const pronunciation = item?.pronunciation
+    const scores = pronunciation?.kind ? undefined : pronunciation
     audioResponses.addRow({
       questionNumber: questionNumber.get(response.question_id) || '',
       questionType: question ? questionTypeLabels[question.type] : '',
@@ -498,12 +503,20 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       strengths: item?.strengths.join('\n') || '',
       improvements: item?.improvements.join('\n') || '',
       limitations: item?.limitations.join('\n') || '',
-      referenceText: item?.pronunciation?.reference_text ?? '',
-      pronunciationAccuracy: item?.pronunciation?.accuracy ?? '',
-      pronunciationFluency: item?.pronunciation?.fluency ?? '',
-      pronunciationProsody: item?.pronunciation?.prosody ?? '',
-      pronunciationObservations: item?.pronunciation?.observations
-        .map(({ excerpt, observation, practice }) => `${excerpt}：${observation}（練習方式：${practice}）`).join('\n') ?? '',
+      referenceText: pronunciation?.reference_text ?? '',
+      pronunciationAccuracy: scores?.accuracy ?? '',
+      pronunciationFluency: scores?.fluency ?? '',
+      pronunciationProsody: scores?.prosody ?? '',
+      pronunciationObservations: [
+        pronunciation?.kind && pronunciation.audio_evidence !== 'clear' ? '待確認' : '',
+        ...pronunciation?.observations.map(entry => [
+          'focus' in entry && readAloudFocusLabel('zh-TW', entry.focus),
+          entry.excerpt,
+          'status' in entry && entry.status === 'needs_confirmation' && '待確認',
+          entry.observation,
+          entry.practice && `練習方式：${entry.practice}`,
+        ].filter(Boolean).join(' · ')) || [],
+      ].filter(Boolean).join('\n'),
       submittedAt: formatDate(response.submitted_at),
     })
   }

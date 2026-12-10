@@ -1406,6 +1406,7 @@ Deno.serve(async (req) => {
           mode: question.type as 'pronunciation' | 'oral_response',
           promptText: question.prompt_text,
           learningFocus: question.learning_focus,
+          hasExactReference: Boolean(question.listening_clip_id),
           screenshotUrl,
           audioBytes: new Uint8Array(audioBuffer),
           audioMimeType: 'audio/wav',
@@ -1430,7 +1431,9 @@ Deno.serve(async (req) => {
           }
         }
         if (!analysis) throw lastError || new Error('Audio analysis failed.')
-        if (!hasRecordingTranscript(analysis.transcript)) throw new Error('NO_RECOGNIZABLE_SPEECH')
+        if (!hasRecordingTranscript(analysis.transcript) && analysis.pronunciation?.audio_evidence !== 'unintelligible_speech') {
+          throw new Error('NO_RECOGNIZABLE_SPEECH')
+        }
         await supabase.from('audio_responses').update({
           analysis_status: 'success',
           detected_language: analysis.detected_language,

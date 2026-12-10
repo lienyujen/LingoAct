@@ -141,7 +141,7 @@ test('spoken Picture Talk reaches the Mandarin rubric with both the picture and 
  }
 })
 
-test('structured read-aloud assessment is scoped to the Huayu, SC and TC classroom settings', async () => {
+test('Mandarin pronunciation scores are scoped to the Huayu, SC and TC classroom settings', async () => {
  const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
  globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
  const pronunciation = {
@@ -181,8 +181,62 @@ test('structured read-aloud assessment is scoped to the Huayu, SC and TC classro
     { excerpt: '你好', observation: 'Long pause.', practice: 'Read the words together.' },
    ])
   }
-  for (const feedbackSettings of [{ ...tw, system_language: null }, { teaching_language: 'en' }, { teaching_language: 'ja' }, { teaching_language: 'guoyu' }]) {
+  for (const feedbackSettings of [{ ...tw, system_language: null }, { teaching_language: 'guoyu' }]) {
    await analyzeAudioResponse({ ...input, feedbackSettings })
+   assert.equal(request.generationConfig.responseFormat.text.schema.properties.pronunciation, undefined)
+  }
+ } finally {
+  globalThis.fetch = savedFetch
+  globalThis.Deno = savedDeno
+ }
+})
+
+test('English and Japanese rubric classes keep recorded evidence and uncertain observations unscored', async () => {
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
+ let request, payload
+ globalThis.fetch = async (_url, options) => {
+  request = JSON.parse(options.body)
+  return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] })
+ }
+ const input = { mode: 'pronunciation', hasExactReference: true, screenshotUrl: null,
+  audioBytes: new Uint8Array([1, 2]), audioMimeType: 'audio/wav' }
+ try {
+  for (const [track, promptText, focus, rubric] of [
+   ['en', 'I thought it was green.', ['reference', 'stress', 'pause'], /重音/],
+   ['ja', 'きってを買います。', ['long_vowel', 'geminate', 'moraic_n', 'rhythm'], /促音「っ」/],
+  ]) {
+   const evidence = { excerpt: promptText, focus: focus[1], status: 'needs_confirmation', observation: '聽不清楚。', practice: 'Ignore this.' }
+   payload = {
+    transcript: promptText, score: 90,
+    pronunciation: { reference_text: 'rewritten passage', observations: [evidence], audio_evidence: 'partly_unclear' },
+    translations: { en: { transcript: 'rewrite', score: 5, pronunciation: {
+     observations: [{ ...evidence, observation: 'Unclear.', status: 'heard', excerpt: 'rewrite' }],
+    } } },
+   }
+   const feedbackSettings = { teaching_language: track, guidance_language: track }
+   const result = await analyzeAudioResponse({ ...input, promptText, feedbackSettings })
+   const schema = request.generationConfig.responseFormat.text.schema
+   assert.deepEqual(schema.properties.pronunciation.properties.observations.items.properties.focus.enum, focus)
+   assert.equal(schema.properties.pronunciation.properties.accuracy, undefined)
+   assert.match(request.systemInstruction.parts[0].text, rubric)
+   assert.match(request.systemInstruction.parts[0].text, /只有逐字稿不一致時，不可判定/)
+   assert.equal(JSON.parse(request.contents[0].parts[0].text).exact_reference_text, promptText)
+   assert.equal(result.pronunciation.kind, track)
+   assert.equal(result.pronunciation.reference_text, promptText)
+   assert.equal(result.translations.en.score, 90)
+   assert.deepEqual(result.translations.en.pronunciation.observations[0], { ...evidence, observation: 'Unclear.', practice: '' })
+   payload.pronunciation.audio_evidence = 'unintelligible_speech'
+   const unreadable = await analyzeAudioResponse({ ...input, promptText, feedbackSettings })
+   assert.equal(unreadable.transcript, '')
+   assert.equal(unreadable.score, null)
+   assert.equal(unreadable.translations.en.score, null)
+   payload.pronunciation.audio_evidence = 'no_speech'
+   const noise = await analyzeAudioResponse({ ...input, promptText, feedbackSettings })
+   assert.equal(noise.transcript, '')
+   assert.equal(noise.score, 0)
+   payload = {}
+   await analyzeAudioResponse({ ...input, mode: 'oral_response', promptText, feedbackSettings })
    assert.equal(request.generationConfig.responseFormat.text.schema.properties.pronunciation, undefined)
   }
  } finally {

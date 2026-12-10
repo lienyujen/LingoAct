@@ -219,7 +219,7 @@ export async function translateAudioFeedback(db: ReturnType<typeof getAdminClien
     localized.pronunciation = {
       ...analysis.pronunciation,
       observations: observations.map((item, index) => ({
-        excerpt: item.excerpt,
+        ...item,
         observation: values[prefix + 'pronunciation:observation:' + index] || item.observation,
         practice: values[prefix + 'pronunciation:practice:' + index] || item.practice,
       })),

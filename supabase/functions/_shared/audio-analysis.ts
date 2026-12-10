@@ -46,18 +46,56 @@ const pronunciationProperties = {
   },
 }
 
-function audioAnalysisSchema(mandarinOral: boolean, mandarinReadAloud: boolean) {
-  const extraProperties = mandarinReadAloud
+const readAloudFocus = {
+  en: ['reference', 'stress', 'pause'],
+  ja: ['long_vowel', 'geminate', 'moraic_n', 'rhythm'],
+} as const
+
+type ReadAloudLanguage = keyof typeof readAloudFocus
+type ReadAloudObservation = {
+  excerpt: string
+  observation: string
+  practice: string
+  focus?: string
+  status?: 'heard' | 'needs_confirmation'
+}
+
+function qualitativePronunciationProperties(language: ReadAloudLanguage) {
+  const observations = pronunciationProperties.observations
+  return {
+    reference_text: pronunciationProperties.reference_text,
+    audio_evidence: { type: 'string', enum: ['clear', 'partly_unclear', 'unintelligible_speech', 'no_speech'] },
+    observations: {
+      ...observations,
+      items: {
+        ...observations.items,
+        properties: {
+          ...observations.items.properties,
+          focus: { type: 'string', enum: readAloudFocus[language] },
+          status: { type: 'string', enum: ['heard', 'needs_confirmation'] },
+        },
+        required: [...observations.items.required, 'focus', 'status'],
+      },
+    },
+  }
+}
+
+function audioAnalysisSchema(mandarinOral: boolean, pronunciation: Record<string, unknown> | null, qualitative: boolean) {
+  const extraProperties = pronunciation
     ? { pronunciation: {
       type: 'object',
       additionalProperties: false,
-      properties: pronunciationProperties,
-      required: Object.keys(pronunciationProperties),
+      properties: pronunciation,
+      required: Object.keys(pronunciation),
     } }
     : mandarinOral ? { text_type: { type: 'string' } } : {}
   const core = {
     ...audioAnalysisCoreSchema,
-    properties: { ...audioAnalysisCoreSchema.properties, ...extraProperties },
+    properties: {
+      ...audioAnalysisCoreSchema.properties,
+      ...(qualitative ? { score: estimatedScore } : {}),
+      ...extraProperties,
+    },
     required: [...audioAnalysisCoreSchema.required, ...Object.keys(extraProperties)],
   }
   return {
@@ -94,6 +132,18 @@ const mandarinReadAloudFeedback = [
   'relevance 說明與原文的一致性，completeness 說明是否讀完。translations.en 裡的 pronunciation 只翻譯 observation 和 practice，保留原文、片段、分數和片段順序。',
 ].join('\n')
 
+const qualitativeReadAloudFeedback = {
+  en: '英語朗讀。focus 只選 reference（對照原文，指出確實聽到的漏讀、加讀或換字）、stress（單字或句子重音）、pause（自然分句與中斷）。用原文片段指出實際聽見的位置，接受可理解的英式、美式及其他通行變體。重音及停頓必須有音訊證據，不能依文字推斷。不要提供音素分數或精確音長。',
+  ja: '日本語音読。focus 只選 long_vowel（長音）、geminate（促音「っ」）、moraic_n（撥音「ん」）、rhythm（拍節與停頓）。以實際可聽出的拍長或節奏為依據，練習建議可以示範分拍或對照例詞。不要從假名或逐字稿推斷學生的拍長，不要評音高重音、給音素分數或聲稱測出精確音長。',
+}
+
+const qualitativeEvidenceInstruction = [
+  '朗讀原文以教師明確指定的文字為準。若提供 exact_reference_text，照錄這段原文，排除其他題目指示和練習重點。沒有明確文字時才用截圖中確定要朗讀的內容。reference_text 保留原文拼寫，無法確認則填 null，不可用逐字稿冒充原文。只有逐字稿不一致時，不可判定漏讀、加讀、換字或發音錯誤。',
+  '最多列六個具體 observations，依朗讀順序。excerpt 優先引用原文中的片段，沒有原文時引用確實聽到的內容。完全無法定位時 excerpt 可空白，不可編造。status=heard 才能陳述確實聽見的現象並提供一項可操作的 practice。被噪音蓋住、口齒不清或辨識不確定時，status=needs_confirmation，observation 只說明待重聽的原因，practice 填空字串，不扣分。不必每類都列，沒有證據時不補例子。',
+  'audio_evidence 判斷實際錄音：clear（可聽清）、partly_unclear（部分語音需要確認）、unintelligible_speech（可辨認有人在說話，但整段聽不清楚）、no_speech（沒有可辨認的人聲，例如只有音樂、噪音或沉默）。後兩者 transcript 必須為空。unintelligible_speech 的 score 填 null，摘要說明需確認並建議重錄。partly_unclear 的整體分數只依可辨識的部分估計，證據不足時填 null。',
+  'translations.en 保持片段、分類、順序與狀態一致，只翻譯說明及練法。引用的英文或日文原樣保留。',
+].join('\n')
+
 function bytesToBase64(bytes: Uint8Array) {
   let binary = ''
   const chunkSize = 0x8000
@@ -119,6 +169,7 @@ export async function analyzeAudioResponse(input: {
   mode: 'pronunciation' | 'oral_response'
   promptText: string | null
   learningFocus?: string | null
+  hasExactReference?: boolean
   // Absent for a read-aloud dispatched from 聽力播音室: the words are on the
   // question, and there is no slide behind them.
   screenshotUrl: string | null
@@ -158,11 +209,17 @@ export async function analyzeAudioResponse(input: {
   const mandarinReadAloud = input.mode === 'pronunciation'
     && Boolean(input.feedbackSettings?.system_language)
     && ['huayu', 'putonghua'].includes(input.feedbackSettings?.teaching_language || '')
-  const modeInstruction = mandarinReadAloud
-    ? mandarinReadAloudFeedback
+  const track = input.feedbackSettings?.teaching_language
+  const language = input.mode === 'pronunciation' && (track === 'en' || track === 'ja') ? track : null
+  const pronunciationSchema = language ? qualitativePronunciationProperties(language)
+    : mandarinReadAloud ? pronunciationProperties : null
+  const modeInstruction = language
+    ? `${qualitativeReadAloudFeedback[language]}\n${qualitativeEvidenceInstruction}`
+    : mandarinReadAloud ? mandarinReadAloudFeedback
     : input.mode === 'pronunciation'
-    ? `這是發音正確度評測。應朗讀的內容就是${source}所指定的文字，請以它為準，再自動辨識錄音語言，評估讀音、流暢度、漏讀、誤讀與可理解度。relevance 請描述錄音與指定朗讀內容的一致性，completeness 請描述是否完整朗讀。`
-    : mandarinOral ? `先從${source}辨認題目。\n${mandarinOralFeedback}` : `這是口語回應評測。先從${source}判讀問題，再自動辨識錄音語言，評估回答與問題的關聯性、表達清楚度與內容完整度；不要把口音本身視為錯誤。`
+      ? `這是發音正確度評測。應朗讀的內容就是${source}所指定的文字，請以它為準，再自動辨識錄音語言，評估讀音、流暢度、漏讀、誤讀與可理解度。relevance 請描述錄音與指定朗讀內容的一致性，completeness 請描述是否完整朗讀。`
+      : mandarinOral ? `先從${source}辨認題目。\n${mandarinOralFeedback}`
+      : `這是口語回應評測。先從${source}判讀問題，再自動辨識錄音語言，評估回答與問題的關聯性、表達清楚度與內容完整度；不要把口音本身視為錯誤。`
 
   const response = await requestGemini(JSON.stringify({
       systemInstruction: {
@@ -180,6 +237,7 @@ export async function analyzeAudioResponse(input: {
         role: 'user',
         parts: [
           { text: JSON.stringify({ mode: input.mode, presenter_question: reference,
+            ...(language && input.hasExactReference && reference ? { exact_reference_text: reference } : {}),
             feedback_focus: input.learningFocus ? 'Give feedback specifically on this teaching focus; it is not part of the text to read: ' + input.learningFocus : null }) },
           ...(imagePart ? [imagePart] : []),
           { inlineData: { mimeType: input.audioMimeType, data: bytesToBase64(input.audioBytes) } },
@@ -187,7 +245,7 @@ export async function analyzeAudioResponse(input: {
       }],
       generationConfig: {
         thinkingConfig: geminiThinkingConfig('realtime'),
-        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema(mandarinOral, mandarinReadAloud) } },
+        responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: audioAnalysisSchema(mandarinOral, pronunciationSchema, Boolean(language)) } },
       },
     }), 'realtime', { primaryTimeoutMs: 25_000, fallbackTimeoutMs: 25_000 })
   const output = extractText(await response.json())
@@ -195,18 +253,35 @@ export async function analyzeAudioResponse(input: {
   const analysis = JSON.parse(output)
   const pronunciation = analysis.pronunciation
   const english = analysis.translations?.en
+  if (language && pronunciation) {
+    // Listening Studio already supplies the exact text the student saw.
+    pronunciation.kind = language
+    if (input.hasExactReference && reference) pronunciation.reference_text = reference
+    if (pronunciation.audio_evidence === 'unintelligible_speech' || pronunciation.audio_evidence === 'no_speech') {
+      analysis.transcript = ''
+      analysis.score = pronunciation.audio_evidence === 'no_speech' ? 0 : null
+    }
+    for (const item of pronunciation.observations as ReadAloudObservation[]) {
+      if (pronunciation.audio_evidence === 'unintelligible_speech') item.status = 'needs_confirmation'
+      if (item.status === 'needs_confirmation') item.practice = ''
+    }
+    if (english) {
+      english.transcript = analysis.transcript
+      english.score = analysis.score
+    }
+  }
   if (pronunciation && english) {
     const translatedObservations = english.pronunciation?.observations
     // The translation can localize the advice while the evidence and scores
     // come from the same assessment in every interface language.
     english.pronunciation = {
       ...pronunciation,
-      observations: pronunciation.observations.map((item: { excerpt: string; observation: string; practice: string }, index: number) => {
+      observations: pronunciation.observations.map((item: ReadAloudObservation, index: number) => {
         const translated = translatedObservations?.[index]
         return {
-          excerpt: item.excerpt,
+          ...item,
           observation: translated?.observation || item.observation,
-          practice: translated?.practice || item.practice,
+          practice: item.status === 'needs_confirmation' ? '' : translated?.practice || item.practice,
         }
       }),
     }

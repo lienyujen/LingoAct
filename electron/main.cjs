@@ -7,6 +7,7 @@ if (captureWorkerIndex !== -1) {
   void runCaptureWorker(electron, process.argv[captureWorkerIndex + 1], process.argv[captureWorkerIndex + 2])
   return
 }
+const { captureWithGdi, createWindowsCapture } = require('./windowsScreenCapture.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
 const { createHash } = require('node:crypto')
@@ -674,13 +675,15 @@ function setControlBounds(expanded, snapToTopRight = false, settingsOpen = false
   lastControlBounds = bounds
 }
 
+const captureInElectron = displayId => captureInWorker({
+  executable: process.execPath,
+  appPath: app.isPackaged ? undefined : app.getAppPath(),
+  displayId,
+})
+const captureOnWindows = createWindowsCapture(captureInElectron, displayId => captureWithGdi(screen, displayId), writeDiagnostic)
+
 function captureFromDesktop(displayId) {
-  if (process.platform !== 'win32') return captureSources(electron, displayId)
-  return captureInWorker({
-    executable: process.execPath,
-    appPath: app.isPackaged ? undefined : app.getAppPath(),
-    displayId,
-  })
+  return process.platform === 'win32' ? captureOnWindows(displayId) : captureSources(electron, displayId)
 }
 
 ipcMain.handle('window:presenter-mode', (_event, sessionId) => {
@@ -956,7 +959,7 @@ app.whenReady().then(() => {
           // A missing display exercises the packaged worker boundary without
           // depending on the CI runner having an unlocked desktop to capture.
           await require('node:assert/strict').rejects(
-            captureFromDesktop(Number.MIN_SAFE_INTEGER),
+            captureInElectron(Number.MIN_SAFE_INTEGER),
             /The selected display is no longer available/,
           )
           console.log('LINGOACT_CAPTURE_WORKER_SMOKE_TEST_OK')

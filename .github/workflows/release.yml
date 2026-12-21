@@ -77,7 +77,7 @@ jobs:
       # still leave the other downloadable rather than cancelled.
       fail-fast: false
       matrix:
-        include: ${{ fromJSON('[{"label":"Windows Japanese","os":"windows-latest","profile":"japanese","product":"LingoAct-JP","target":"--win zip --x64","artifact":"LingoAct-JP.zip"},{"label":"macOS Japanese","os":"macos-15-intel","profile":"japanese","product":"LingoAct-JP","target":"--mac dmg --universal","artifact":"LingoAct-JP.dmg"},{"label":"macOS English","os":"macos-15-intel","profile":"english","product":"LingoAct-English","target":"--mac dmg --universal","artifact":"LingoAct-English.dmg"}]') }}
+        include: ${{ fromJSON('[{"label":"macOS Guoyu","os":"macos-15-intel","profile":"guoyu","product":"LingoAct-Guoyu","target":"--mac dmg --universal","artifact":"LingoAct-Guoyu.dmg"},{"label":"macOS Huayu","os":"macos-15-intel","profile":"huayu","product":"LingoAct-Huayu","target":"--mac dmg --universal","artifact":"LingoAct-Huayu.dmg"}]') }}
     steps:
       - name: Checkout
         if: (github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'win' || matrix.os == 'macos-15-intel') && (inputs.edition != 'languages' || matrix.profile != 'full') && (inputs.edition != 'english' || matrix.profile == 'english') && (inputs.edition != 'japanese' || matrix.profile == 'japanese') && (inputs.edition != 'guoyu' || matrix.profile == 'guoyu') && (inputs.edition != 'mandarin' || contains(fromJSON('["huayu","sc","ncacls"]'), matrix.profile)) && (inputs.edition != 'hsk' || contains(fromJSON('["huayu","sc"]'), matrix.profile))

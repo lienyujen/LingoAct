@@ -17,4 +17,13 @@ for (const broken of [null,{}, {...item,prompt_text:{}},{...item,options:[{}]},{
 for (const broken of [null,{}, {item_id:'item',answer_text:{}},{item_id:'item',answer_values:[null]}]) {
   assert.equal(participantQuizPayload({...ready,answers:[broken]},'round-2'),null)
 }
+const layout = {
+  groups: [{ title: 'Read this', text: 'A shared passage.' }],
+  pages: [{ number: 1, image: 'https://example.test/exam.jpg', width: 595, height: 842 }],
+  items: [{ number: '1', originalNumber: '19', group: 0, page: 1, x: 0.2, y: 0.5, labels: ['A', 'B'] }],
+}
+const exam = { ...ready, items: [item], quiz: { ...ready.quiz, original_exam: layout } }
+assert.equal(participantQuizPayload(exam, 'round-2'), exam)
+assert.equal(participantQuizPayload({ ...exam, quiz: { ...exam.quiz, original_exam: { ...layout, pages: [] } } }, 'round-2'), null)
+assert.equal(participantQuizPayload({ ...exam, quiz: { ...exam.quiz, original_exam: { ...layout, items: [{ ...layout.items[0], page: 5 }] } } }, 'round-2'), null)
 console.log('PASS: preparing/error/malformed/stale responses cannot enter quiz render state; ready response accepted.')

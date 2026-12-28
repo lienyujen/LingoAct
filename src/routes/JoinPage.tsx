@@ -143,7 +143,7 @@ export function JoinPage() {
       const supabase = requireSupabase()
       const deviceId = getDeviceId()
       const { data, error: joinError } = await supabase.functions.invoke('participant-action', {
-        body: { action: 'join_session', sessionReference, name: trimmed, deviceId },
+        body: { action: 'join_session', sessionReference, name: trimmed, deviceId, deviceIdentity: true },
       })
       if (joinError) throw new Error(await joinErrorMessage(joinError))
       if (!data?.participant || !data?.participantToken) throw new Error(data?.message || '加入失敗。')

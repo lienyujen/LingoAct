@@ -44,7 +44,8 @@ declare global {
       openCustomQuizReview: (sessionId: string, questionId: string) => Promise<void>
       openReadingReview: (sessionId: string, questionId: string) => Promise<void>
       openHotspotReview: (sessionId: string, questionId: string) => Promise<void>
-      openSubmissionReview: (sessionId: string, questionId: string) => Promise<void>
+      openJoinDisplay: (joinUrl: string, locale: string) => Promise<void>
+      openSubmissionReview: (sessionId: string, questionId: string, responseId?: string) => Promise<void>
       openBoardReview?: (sessionId: string, questionId: string) => Promise<void>
       // Cuts the Bopomofo font down to the characters of one clip. Only the
       // desktop app can do this: the 17 MB source face ships with it.

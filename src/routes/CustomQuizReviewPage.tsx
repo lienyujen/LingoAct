@@ -1,8 +1,10 @@
+import { useSessionAnonymity } from '../lib/useSessionAnonymity'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Brain, CaretLeft, CaretRight, CircleNotch, Eye, EyeSlash, FloppyDisk, Sparkle, X } from '@phosphor-icons/react'
 import { useParams } from 'react-router-dom'
 import { QuizAnswerEditor } from '../components/CustomQuizResult'
+import { SurveyResponses } from '../components/SurveyResponses'
 import { InteractionResults } from '../components/InteractionResults'
 import { ListeningPlayer } from '../components/ListeningPlayer'
 import { ReadingPassageView } from '../components/ReadingPassageView'
@@ -64,6 +66,7 @@ export function CustomQuizReviewPage() {
   const [saved, setSaved] = useState(false)
   const [readingCue, setReadingCue] = useState(-1)
   const [error, setError] = useState('')
+  const anonymous = useSessionAnonymity(sessionId, 'quiz')
   const [showWritingNames, setShowWritingNames] = useState<boolean | null>(null)
 
   const loadQuiz = useCallback(async (): Promise<PresenterQuizResults | null> => {
@@ -111,7 +114,8 @@ export function CustomQuizReviewPage() {
   }
 
   const pictureWriting = results?.quiz?.requested_type === 'picture_writing'
-  const writing = results?.quiz?.graded === false && !pictureWriting && !results.quiz.interaction_mode
+  const survey = typeof results?.quiz?.survey_description === 'string'
+  const writing = !survey && results?.quiz?.graded === false && !pictureWriting && !results.quiz.interaction_mode
   const pictureItem = pictureWriting ? results?.items.find((item) => item.type === 'ordering') : null
   function pictureSegments(attemptId: string) {
     if (!results || !pictureItem) return []
@@ -131,7 +135,7 @@ export function CustomQuizReviewPage() {
   // Null means "follow the main presenter setting". The first local press
   // becomes an override for this window only; polling never writes it back to
   // the class and never resets the teacher's choice here.
-  const writingNamesVisible = showWritingNames ?? !results?.anonymousEnabled
+  const writingNamesVisible = !anonymous && (showWritingNames ?? true)
   const attemptName = (attempt: PresenterQuizResults['attempts'][number] | undefined, index: number) => (
     !attempt ? '' : writingNamesVisible ? attempt.participant_name : t('anonymousStudent', { n: index + 1 })
   )
@@ -250,7 +254,7 @@ export function CustomQuizReviewPage() {
     onUpdateAnswer: updateAnswer,
     showAnswers,
     writing: Boolean(writing),
-    anonymousEnabled: results?.anonymousEnabled ?? true,
+    anonymousEnabled: anonymous,
   } : null
 
   return (
@@ -264,7 +268,7 @@ export function CustomQuizReviewPage() {
           <button aria-label={t('closeQuizWindow')} className="icon-button" title={t('close')} type="button" onClick={() => window.lingoActDesktop?.close()}><X size={24} /></button>
         </header>
         {error && <p className="error custom-quiz-native-error">{uiText(error)}</p>}
-        {results?.quiz.interaction_mode ? <InteractionResults results={results} anonymousEnabled /> : results && pictureWriting ? (
+        {results && survey ? <SurveyResponses results={results} anonymousEnabled={anonymous} /> : results?.quiz.interaction_mode ? <InteractionResults results={results} anonymousEnabled /> : results && pictureWriting ? (
           <div className="picture-writing-expanded picture-writing-native">
             <aside>
               {results.attempts.map((attempt) => (
@@ -293,7 +297,7 @@ export function CustomQuizReviewPage() {
             <aside aria-label={t('writingStudentList')}>
               <div className="writing-review-name-toggle">
                 <strong>{t('writingStudentList')}</strong>
-                <button type="button" onClick={() => setShowWritingNames((current) => !(current ?? !results.anonymousEnabled))}>
+                <button type="button" disabled={anonymous} onClick={() => setShowWritingNames((current) => !(current ?? true))}>
                   {writingNamesVisible ? <EyeSlash size={16} /> : <Eye size={16} />}
                   {writingNamesVisible ? t('hideStudentNames') : t('showStudentNames')}
                 </button>

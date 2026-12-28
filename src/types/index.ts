@@ -77,6 +77,8 @@ export type CaptionSegment = {
 }
 
 export type Participant = {
+  device_count?: number
+  identity_separated?: boolean
   id: string
   session_id: string
   name: string
@@ -94,6 +96,8 @@ export type Participant = {
 
 // One row per manual award or per scored hotspot and student.
 export type ParticipantPoint = {
+  group_award_id?: string | null
+  hotspot_stage_id?: string | null
   id: string
   session_id: string
   participant_id: string
@@ -263,6 +267,8 @@ export type BuzzerSessionEvent = {
 export type SessionEvent = LotterySessionEvent | BuzzerSessionEvent
 
 export type Question = {
+  audio_ai_grading?: boolean
+  hotspot_pins_paused?: boolean
   target_participant_ids?: string[] | null
   source_question_id?: string | null
   learning_focus?: string | null
@@ -399,6 +405,8 @@ export type AudioResponse = {
   signed_url?: string | null
 }
 
+export type OralTaskObservations = Pick<AudioAnalysis, 'completeness' | 'clarity' | 'relevance' | 'text_type' | 'limitations'>
+
 export type QuestionAnalysis = {
   question_understanding: {
     detected_question: string
@@ -481,6 +489,8 @@ export type SessionAnalysis = {
 }
 
 export type Quiz = {
+  original_exam?: OriginalExam | null
+  survey_description?: string | null
   interaction_mode?: boolean
   id: string
   session_id: string
@@ -500,6 +510,8 @@ export type Quiz = {
 }
 
 export type QuizItem = {
+  allow_multiple?: boolean
+  survey_details?: { required: boolean; section: string; matrix_rows: string[]; other_option: string | null } | null
   sentence_mode?: boolean
   id: string
   quiz_id: string
@@ -712,6 +724,8 @@ export type SessionReportData = {
 }
 
 export interface SharedFile {
+  downloadable?: boolean
+  storage_bucket?: string
   id: string
   session_id: string
   name: string
@@ -727,7 +741,8 @@ export type FileAnalysisStatus = 'pending' | 'analyzing' | 'success' | 'failed' 
 export type FileVerdict = 'correct' | 'partial' | 'incorrect' | 'unscored'
 
 export interface FileAnalysis {
-  translations?: Record<string, { summary: string; strengths: string[]; improvements: string[] }>
+  translations?: Record<string, { summary: string; strengths: string[]; improvements: string[]; oral_feedback?: OralTaskObservations }>
+  oral_feedback?: { zh_tw: OralTaskObservations; en: OralTaskObservations | null }
   // Absent on anything marked before grading existed, so both stay optional.
   verdict?: FileVerdict
   score?: number | null
@@ -813,3 +828,4 @@ export type ReadingPassage = {
   font_url?: string | null
   created_at: string
 }
+import type { OriginalExam } from '../../supabase/functions/_shared/original-exam'

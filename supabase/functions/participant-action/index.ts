@@ -1,5 +1,6 @@
+import { surveyOtherNeedsText, surveyOtherOption } from '../_shared/survey-options.ts'
+import { notifyAudioScoreChanged } from '../_shared/classroom-sync.ts'
 import { MAX_RECORDING_SECONDS, recordingLimitMs } from '../_shared/recording-limits.ts'
-import { isWrittenAssessment } from '../_shared/written-assessment.ts'
 import { flashcardReviewTerm, translateFlashcardReview } from '../_shared/flashcard-review.ts'
 import { hasRecordingTranscript, inspectRecording } from '../_shared/recording-validation.ts'
 import { checkHanWriting, hanCharacters, usesTraditionalFlashcardHandwriting } from '../_shared/han-stroke-match.ts'
@@ -60,15 +61,23 @@ async function verifyParticipant(
 ) {
   if (!validUuid(sessionId) || !validUuid(participantId) || participantToken.length < 32) return null
   const tokenHash = await hashParticipantToken(participantToken)
+  const { data: device } = await supabase.from('participant_devices')
+    .select('participant_id, participants!inner(id, session_id, name, locale, removed_at)')
+    .eq('session_id', sessionId).eq('participant_id', participantId).eq('token_hash', tokenHash).maybeSingle()
+  if (device?.participants) {
+    const participant = device.participants as unknown as { id: string; session_id: string; name: string; locale: string | null; removed_at?: string | null }
+    return participant.removed_at ? null : participant
+  }
+
   const { data } = await supabase
     .from('participant_session_keys')
-    .select('participant_id, participants!inner(id, session_id, name, locale)')
+    .select('participant_id, participants!inner(id, session_id, name, locale, removed_at)')
     .eq('participant_id', participantId)
     .eq('token_hash', tokenHash)
     .eq('participants.session_id', sessionId)
     .maybeSingle()
-  const participant = data?.participants as unknown as { id: string; session_id: string; name: string; locale: string | null } | null
-  return participant || null
+  const participant = data?.participants as unknown as { id: string; session_id: string; name: string; locale: string | null; removed_at?: string | null } | null
+  return participant?.removed_at ? null : participant || null
 }
 
 Deno.serve(async (req) => {
@@ -96,6 +105,16 @@ Deno.serve(async (req) => {
       if (sessionError) throw sessionError
       if (!session) return jsonResponse({ message: '找不到這個場次。' }, 404)
       if (!['active', 'ended'].includes(session.status)) return jsonResponse({ message: '這個場次目前無法加入。' }, 409)
+
+      if (session.status === 'active' && input.deviceIdentity === true) {
+        const participantToken = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '')
+        const { data: participant, error: joinError } = await supabase.rpc('join_classroom_device', {
+          target_session: session.id, display_name: name, device: deviceId,
+          credential: await hashParticipantToken(participantToken),
+        })
+        if (joinError) throw joinError
+        return jsonResponse({ session, participant, participantToken })
+      }
 
       const { data: existing, error: existingError } = await supabase
         .from('participants')
@@ -132,6 +151,36 @@ Deno.serve(async (req) => {
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
     const participantId = typeof input.participantId === 'string' ? input.participantId : ''
     const participantToken = typeof input.participantToken === 'string' ? input.participantToken : ''
+    if (action === 'get_shared_file_download') {
+      if (!validUuid(sessionId) || !validUuid(input.fileId)) return jsonResponse({ message: '檔案資料不正確。' }, 400)
+      const { data: file, error } = await supabase.from('shared_files').select('storage_bucket, storage_path, name')
+        .eq('session_id', sessionId).eq('id', input.fileId).eq('downloadable', true).maybeSingle()
+      if (error) throw error
+      if (!file) return jsonResponse({ message: '目前無法下載這個檔案。' }, 404)
+      const { data, error: signError } = await supabase.storage.from(file.storage_bucket)
+        .createSignedUrl(file.storage_path, 60, { download: file.name })
+      if (signError) throw signError
+      return jsonResponse({ url: data.signedUrl })
+    }
+
+    let countUnfocused = true
+    if (['sync_device_identity', 'heartbeat'].includes(action) && validUuid(sessionId)
+      && validUuid(participantId) && participantToken.length >= 32) {
+      const { data: device, error } = await supabase.from('participant_devices')
+        .select('participant_id, device_id, participants!inner(removed_at, device_id)')
+        .eq('session_id', sessionId).eq('token_hash', await hashParticipantToken(participantToken))
+        .maybeSingle()
+      if (error) throw error
+      const owner = device?.participants as unknown as { device_id: string; removed_at: string | null } | null
+      if (device && owner && !owner.removed_at) {
+        if (typeof device.participant_id === 'string' && device.participant_id !== participantId) {
+          return jsonResponse({ replacementParticipantId: device.participant_id })
+        }
+        if (typeof device.device_id === 'string') countUnfocused = device.device_id === owner.device_id
+      }
+      if (action === 'sync_device_identity') return jsonResponse({ ok: true })
+    }
+
     if (action === 'get_hotspot_pins' || action === 'save_hotspot_pins') {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
       if (!participant) return jsonResponse({ message: 'Participant authorization failed.' }, 403)
@@ -335,12 +384,12 @@ Deno.serve(async (req) => {
       const focusStreak = Number.isFinite(streak) ? Math.min(Math.max(Math.round(streak), 0), 12 * 60 * 60_000) : 0
       const { error } = await supabase.rpc('bump_participant_presence', {
         target_id: participantId,
-        unfocused_delta: unfocused,
-        focus_streak: focusStreak,
+        unfocused_delta: countUnfocused ? unfocused : 0,
+        focus_streak: countUnfocused ? focusStreak : 0,
       })
       if (error) throw error
 
-      const locale = guidanceLanguages.has(input.locale) ? input.locale as string : ''
+      const locale = countUnfocused && guidanceLanguages.has(input.locale) ? input.locale as string : ''
       if (locale && locale !== participant.locale) {
         // Not fatal: a beat that fails to record the language costs a warm-up,
         // not the lesson, and the next beat will carry it again.
@@ -357,7 +406,7 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '測驗資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, session_id, status, type, title, created_at, started_at, answer_seconds, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, session_id, status, type, title, created_at, started_at, answer_seconds, target_participant_ids, audio_ai_grading').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'custom_quiz') return jsonResponse({ message: '找不到自訂測驗。' }, 404)
       if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
@@ -519,6 +568,12 @@ Deno.serve(async (req) => {
               missedWords = [...new Set((keys || []).flatMap(key => (key.accepted_answers as string[] || []).filter(word => words.has(word))))]
             }
           }
+        }
+        if (quiz.original_exam) {
+          // The student receives their overall feedback. Keep item-level notes private because they may include solutions.
+          const scores = (answers as Array<Record<string, unknown>>).map(answer => ({ ...answer, feedback: null }))
+          const translated = await translateQuizFeedback(supabase, sessionId, requestedLocale, attempt, scores)
+          return jsonResponse({ quiz, items, ...translated })
         }
         const translated = await translateQuizFeedback(supabase, sessionId, requestedLocale, attempt, answers)
         return jsonResponse({ quiz, items: items || [], ...translated, coachTurns, reviewAnswers, missedWords })
@@ -722,7 +777,7 @@ Deno.serve(async (req) => {
       if (activeSession?.status !== 'active' || question.status !== 'active') {
         return jsonResponse({ message: '測驗已停止作答。' }, 409)
       }
-      if (isWrittenAssessment(quiz) && question.answer_seconds && question.started_at &&
+      if (question.answer_seconds && question.started_at &&
         Date.now() > Date.parse(question.started_at) + (question.answer_seconds + 3) * 1000) {
         return jsonResponse({ message: '作答時間已到。' }, 409)
       }
@@ -732,6 +787,45 @@ Deno.serve(async (req) => {
       if (itemError) throw itemError
       if (!items?.length || submittedAnswers.length !== items.length) {
         return jsonResponse({ message: '請完成所有題目後再送出。' }, 400)
+      }
+      if (typeof quiz.survey_description === 'string') {
+        const supplied = new Map<string, Record<string, unknown>>()
+        for (const answer of submittedAnswers) {
+          if (!answer || typeof answer !== 'object' || !validUuid(answer.itemId)) {
+            return jsonResponse({ message: '問卷作答資料不正確。' }, 400)
+          }
+          supplied.set(answer.itemId, answer)
+        }
+        if (supplied.size !== items.length) return jsonResponse({ message: 'Incomplete survey fields.' }, 400)
+        const responses = []
+        for (const item of items) {
+          const submitted = supplied.get(item.id)
+          const details = item.survey_details
+          if (!submitted || !details) return jsonResponse({ message: 'Invalid survey response.' }, 400)
+          const text = typeof submitted.answerText === 'string' ? submitted.answerText.trim().slice(0, 4000) : ''
+          const values = Array.isArray(submitted.answerValues) ? submitted.answerValues : []
+          const rows = details.matrix_rows || []
+          const choice = item.type === 'multiple_choice'
+          const answered = choice ? values.some(Boolean) : Boolean(text)
+          if (!answered && details.required === false) continue
+          if (!answered) return jsonResponse({ message: `請完成第 ${item.position} 題。` }, 400)
+          if (choice) {
+            const validCount = rows.length ? values.length === rows.length : item.allow_multiple || values.length === 1
+            if (!validCount || values.some(value => !item.options.includes(value)) || (!rows.length && new Set(values).size !== values.length)) {
+              return jsonResponse({ message: `請完成第 ${item.position} 題的有效選項。` }, 400)
+            }
+          }
+          const other = choice && !rows.length ? surveyOtherOption(item.options, details.other_option) : undefined
+          const selectedOther = other !== undefined && values.includes(other)
+          if (selectedOther && surveyOtherNeedsText(other) && !text) return jsonResponse({ message: `請說明第 ${item.position} 題選擇的「其他」。` }, 400)
+          responses.push({ item_id: item.id, answer_values: choice ? values : null, answer_text: !choice || selectedOther ? text || null : null })
+        }
+        const { data: attempt, error } = await supabase.rpc('submit_classroom_survey', {
+          target_session: sessionId, target_question: questionId, target_quiz: quiz.id, actor: participantId,
+          participant_display_name: participant.name, attempt_id: crypto.randomUUID(), responses,
+        })
+        if (error) return jsonResponse({ message: error.message }, 409)
+        return jsonResponse({ attempt })
       }
       // Three types answer with a list rather than a sentence. 排序 and 配對
       // answer positionally — the nth value is the answer to the nth fragment or
@@ -748,12 +842,13 @@ Deno.serve(async (req) => {
         const itemId = typeof answer.itemId === 'string' ? answer.itemId : ''
         if (!validUuid(itemId) || submittedByItem.has(itemId)) return jsonResponse({ message: '作答題號不正確。' }, 400)
         const answerText = typeof answer.answerText === 'string' ? answer.answerText.trim().slice(0, pictureWriting ? 6000 : 4000) : ''
+        const preserveMatchingSlots = quiz.original_exam && items.some(item => item.id === itemId && item.type === 'matching')
         const answerValues = Array.isArray(answer.answerValues)
           ? answer.answerValues
             .filter((value): value is string => typeof value === 'string')
-            .map((value) => value.trim().slice(0, 500))
-            .filter(Boolean)
-            .slice(0, itemId === evidenceItemId ? READ_WRITE_MAX_OPTIONS + 1 : 8)
+            .map((value) => value.trim().slice(0, quiz.original_exam ? 2000 : 500))
+            .filter(value => preserveMatchingSlots || Boolean(value))
+            .slice(0, itemId === evidenceItemId ? READ_WRITE_MAX_OPTIONS + 1 : 30)
           : []
         submittedByItem.set(itemId, { itemId, answerText, answerValues })
       }
@@ -763,7 +858,7 @@ Deno.serve(async (req) => {
         if (item.type === 'multiple_choice') {
           // One choice may not be picked twice here, whatever the client sent.
           const chosen = [...new Set(submitted.answerValues || [])]
-          if (!chosen.length || chosen.some((value) => !item.options.includes(value))) {
+          if ((!quiz.original_exam && !chosen.length) || (!item.allow_multiple && chosen.length > 1) || chosen.some((value) => !item.options.includes(value))) {
             return jsonResponse({ message: `第 ${item.position} 題的選項不正確。` }, 400)
           }
           submitted.answerValues = chosen
@@ -785,11 +880,12 @@ Deno.serve(async (req) => {
         } else if (item.type === 'matching') {
           // One choice per left-hand item, each of them an offered option.
           const values = submitted.answerValues || []
+          if (quiz.original_exam && !values.length) continue
           const pairPrompts = (item.pair_prompts as string[]) || []
-          if (values.length !== pairPrompts.length || values.some((value) => !item.options.includes(value)) || (quiz.interaction_mode && new Set(values).size !== values.length)) {
+          if (values.length !== pairPrompts.length || values.some((value) => !(quiz.original_exam && value === '') && !item.options.includes(value)) || (quiz.interaction_mode && new Set(values).size !== values.length)) {
             return jsonResponse({ message: `請完成第 ${item.position} 題的配對。` }, 400)
           }
-        } else if (!submitted.answerText) {
+        } else if (!submitted.answerText && !quiz.original_exam) {
           return jsonResponse({ message: `請完成第 ${item.position} 題。` }, 400)
         }
       }
@@ -824,7 +920,7 @@ Deno.serve(async (req) => {
       // 寫作教練: the fields were the working-out and this is the piece. It
       // is required wherever the exercise asked for it, because an exercise
       // whose point is the article cannot be finished without one.
-      const composing = quiz.graded === false && !pictureWriting && (items.length > 1 || coachedPiece)
+      const composing = quiz.graded === false && !quiz.original_exam && !pictureWriting && (items.length > 1 || coachedPiece)
       const composition = quiz.requested_type === GUOYU_WRITING_PROCESS && !coachedPiece ? '' :
         ((typeof input.composition === 'string' ? input.composition.trim() : '') || finalWriting).slice(0, coachedPiece ? 4000 : 12000)
       if (composing && !composition) {
@@ -841,6 +937,7 @@ Deno.serve(async (req) => {
         participant_name: participant.name,
         composition: composition || null,
         status: 'grading',
+        ...(quiz.original_exam ? { max_score: quiz.total_points } : {}),
       }).select('*').single()
       if (attemptError) {
         if (attemptError.code === '23505') return jsonResponse({ message: '這份測驗已經送出，不能修改答案。' }, 409)
@@ -933,11 +1030,6 @@ Deno.serve(async (req) => {
         }
         const { data: clip, error: downloadError } = await supabase.storage.from('lingoact-recordings').download(audioPath)
         if (downloadError || !clip) return jsonResponse({ message: '找不到已上傳的錄音。' }, 400)
-        // A re-recorded description replaces the take before it rather than
-        // leaving the first one behind in the bucket.
-        if (fileResponse.caption_audio_path && fileResponse.caption_audio_path !== audioPath) {
-          await supabase.storage.from('lingoact-recordings').remove([fileResponse.caption_audio_path])
-        }
         values.caption_audio_path = audioPath
         values.caption_audio_duration_ms = durationMs
       } else if (caption) {
@@ -947,8 +1039,13 @@ Deno.serve(async (req) => {
       }
 
       const { data: updated, error: updateError } = await supabase.from('file_responses')
-        .update(values).eq('id', responseId).select('id, caption, caption_audio_duration_ms').single()
+        .update({ ...values, analysis_status: 'pending', analysis_json: null, analyzed_at: null, error_message: null })
+        .eq('id', responseId).select('id, caption, caption_audio_duration_ms').single()
       if (updateError) throw updateError
+      // Keep the previous take playable if saving the new one failed.
+      if (audioPath && fileResponse.caption_audio_path && fileResponse.caption_audio_path !== audioPath) {
+        await supabase.storage.from('lingoact-recordings').remove([fileResponse.caption_audio_path])
+      }
       return jsonResponse({ response: updated })
     }
 
@@ -1387,6 +1484,11 @@ Deno.serve(async (req) => {
       }
       const response = { id: saved.id, analysis_status: saved.analysis_status, submitted_at: saved.submitted_at }
       if (saved.already_saved) return jsonResponse({ response })
+      if (question.audio_ai_grading === false) {
+        const { error } = await supabase.from('audio_responses').update({ analysis_status: 'success' }).eq('id', recordingId)
+        if (error) throw error
+        return jsonResponse({ response: { ...response, analysis_status: 'success' } })
+      }
 
       try {
         // A 朗讀發音 from 截圖派題 carries the screenshot the class was reading
@@ -1437,7 +1539,8 @@ Deno.serve(async (req) => {
           }
         }
         if (!analysis) throw lastError || new Error('Audio analysis failed.')
-        if (!hasRecordingTranscript(analysis.transcript) && analysis.pronunciation?.audio_evidence !== 'unintelligible_speech') {
+        if (!hasRecordingTranscript(analysis.transcript) && analysis.pronunciation?.audio_evidence !== 'unintelligible_speech'
+          && analysis.audio_evidence !== 'unintelligible_speech') {
           throw new Error('NO_RECOGNIZABLE_SPEECH')
         }
         await supabase.from('audio_responses').update({
@@ -1448,6 +1551,7 @@ Deno.serve(async (req) => {
           analysis_json: analysis,
           analyzed_at: new Date().toISOString(),
         }).eq('id', recordingId)
+        notifyAudioScoreChanged(supabase, sessionId)
         await supabase.from('answers').update({ answer_text: '[錄音分析完成]' })
           .eq('question_id', questionId)
           .eq('participant_id', participantId)

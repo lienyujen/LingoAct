@@ -20,9 +20,9 @@ import type { ClassroomGroupState } from '../types'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { buzzerWinsFrom, participationRows } from './participation'
-import type { Badge } from './participation'
+import type { Badge, ParticipationAudio } from './participation'
 import { getPresenterCredential } from './presenterAuth'
-import { createBatchedRefresh, createRealtimeSnapshot } from './realtimeSnapshot'
+import { createBatchedRefresh, createRealtimeSnapshot, readScoreRows } from './realtimeSnapshot'
 import { requireSupabase } from './supabase'
 import type {
   Answer, BoardPost, FileResponse, Message, Participant, ParticipantPoint,
@@ -50,9 +50,10 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
   const cache = useRef(createRealtimeSnapshot())
   const fullRefresh = useRef(true)
   const ready = useRef(false)
+  const published = useRef(false)
   const generation = useRef(0)
-  const dirtyPrivate = useRef(new Set(['quiz', 'uploads', 'board']))
-  const privateData = useRef<{ quiz: SessionCustomQuizResults | null; uploads: FileResponse[] }>({ quiz: null, uploads: [] })
+  const dirtyPrivate = useRef(new Set(['quiz', 'uploads', 'audio', 'board']))
+  const privateData = useRef<{ quiz: SessionCustomQuizResults | null; uploads: FileResponse[]; audio: ParticipationAudio[] }>({ quiz: null, uploads: [], audio: [] })
   const forceSend = useRef(0)
 
   const compute = useCallback(async (): Promise<Standing[]> => {
@@ -67,18 +68,17 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       cache.current.begin()
       try {
         const [p, q, a, m, e, pt] = await Promise.all([
-          supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').limit(5000),
-          supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').limit(500),
-          supabase.from('answers').select('*').eq('session_id', sessionId).limit(10000),
-          supabase.from('messages').select('*').eq('session_id', sessionId).limit(5000),
-          supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').limit(2000),
-          supabase.from('participant_points').select('*').eq('session_id', sessionId).limit(5000),
+          readScoreRows<Participant>((start, end) => supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').order('id').range(start, end)),
+          readScoreRows<Question>((start, end) => supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').order('id').range(start, end)),
+          readScoreRows<Answer>((start, end) => supabase.from('answers').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+          readScoreRows<Message>((start, end) => supabase.from('messages').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+          readScoreRows<SessionEvent>((start, end) => supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').order('id').range(start, end)),
+          readScoreRows<ParticipantPoint>((start, end) => supabase.from('participant_points').select('*').eq('session_id', sessionId).order('id').range(start, end)),
         ])
         if (!current()) return []
-        for (const result of [p, q, a, m, e, pt]) if (result.error) throw result.error
-        cache.current.replace({ participants: p.data || [], questions: q.data || [], answers: a.data || [], messages: m.data || [], session_events: e.data || [], participant_points: pt.data || [] })
+        cache.current.replace({ participants: p, questions: q, answers: a, messages: m, session_events: e, participant_points: pt })
         ready.current = true
-        for (const source of ['quiz', 'uploads', 'board']) dirtyPrivate.current.add(source)
+        for (const source of ['quiz', 'uploads', 'audio', 'board']) dirtyPrivate.current.add(source)
       } catch (error) {
         if (current()) { cache.current.abort(); fullRefresh.current = true }
         throw error
@@ -88,16 +88,17 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
     // Private to the presenter, so they come back through the action rather
     // than the table. Without them the score would be lower than the roster's
     // for anyone who sat a quiz or handed in a photograph.
-    const actions: Record<string, string> = { quiz: 'get_session_custom_quiz_results', uploads: 'get_file_responses', board: 'get_session_board_posts' }
+    const actions: Record<string, string> = { quiz: 'get_session_custom_quiz_results', uploads: 'get_file_responses', audio: 'get_session_audio_scores', board: 'get_session_board_posts' }
     const privateResults = await Promise.allSettled([...dirtyPrivate.current].map(async source => {
       dirtyPrivate.current.delete(source)
       try {
         // Board events can arrive while this private snapshot is loading too.
         if (source === 'board') cache.current.begin()
-        const result = await supabase.functions.invoke('presenter-action', { body: { action: actions[source], ...credentials } })
+        const result = await supabase.functions.invoke('presenter-action', { body: { action: actions[source], ...credentials, ...(source === 'quiz' && { attemptsOnly: true }) } })
         if (!current()) return
         if (result.error || !result.data) throw result.error || new Error('Missing score source')
         if (source === 'quiz') privateData.current.quiz = result.data as SessionCustomQuizResults
+        if (source === 'audio') privateData.current.audio = (result.data.responses || []) as ParticipationAudio[]
         if (source === 'uploads') privateData.current.uploads = (result.data.responses || []) as FileResponse[]
         if (source === 'board') {
           cache.current.replace({ board_posts: result.data.posts || [] })
@@ -108,9 +109,9 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       }
     }))
     if (!current()) return []
-    const failedPrivate = privateResults.find(result => result.status === 'rejected')
-    if (failedPrivate?.status === 'rejected') throw failedPrivate.reason
+    if (privateResults.some(result => result.status === 'rejected') && !published.current) return []
 
+    published.current = true
     const participants = cache.current.rows<Participant>('participants').filter(entry => !entry.removed_at)
     const quiz = privateData.current.quiz
     const rows = participationRows({
@@ -119,6 +120,8 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       answers: cache.current.rows<Answer>('answers'),
       messages: cache.current.rows<Message>('messages'),
       quizAttempts: quiz?.attempts || [],
+      audioMarks: privateData.current.audio,
+      surveyQuestionIds: quiz?.quizzes?.filter(item => typeof item.survey_description === 'string').map(item => item.question_id),
       buzzerWins: buzzerWinsFrom(cache.current.rows<SessionEvent>('session_events')),
       uploadMarks: privateData.current.uploads,
       boardPosts: cache.current.rows<BoardPost>('board_posts'),
@@ -161,9 +164,10 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
     const invalidateGeneration = () => { generation.current++ }
     cache.current = createRealtimeSnapshot()
     ready.current = false
+    published.current = false
     fullRefresh.current = true
-    privateData.current = { quiz: null, uploads: [] }
-    dirtyPrivate.current = new Set(['quiz', 'uploads', 'board'])
+    privateData.current = { quiz: null, uploads: [], audio: [] }
+    dirtyPrivate.current = new Set(['quiz', 'uploads', 'audio', 'board'])
     forceSend.current++
 
     let active = true
@@ -187,8 +191,9 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
 
     publishRef.current = () => { forceSend.current++; batch.request() }
     channel.on('broadcast', { event: 'score_sources_changed' }, message => {
-      if (message.payload?.source !== 'quiz') return
-      dirtyPrivate.current.add('quiz')
+      const source = message.payload?.source
+      if (source !== 'quiz' && source !== 'audio') return
+      dirtyPrivate.current.add(source)
       batch.request()
     })
     for (const table of ['participants', 'questions', 'answers', 'messages', 'session_events', 'participant_points', 'board_posts']) {
@@ -243,7 +248,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
 // Runs on each student's page. One channel, no queries, and nothing arrives
 // that is not about this class.
 export function useMyStanding(sessionId: string, participantId: string | null, onHandsLowered?: () => void) {
-  const [standing, setStanding] = useState<Standing | null>(null)
+  const [standing, setStanding] = useState<{ sessionId: string; row: Standing } | null>(null)
   const handsLoweredRef = useRef(onHandsLowered)
   handsLoweredRef.current = onHandsLowered
 
@@ -251,17 +256,22 @@ export function useMyStanding(sessionId: string, participantId: string | null, o
     if (!sessionId || !participantId) return
     const supabase = requireSupabase()
     const channel = supabase.channel(CHANNEL(sessionId))
+    let active = true
     let newest = 0
 
     channel.on('broadcast', { event: 'standings' }, (message) => {
+      if (!active) return
       const payload = message.payload as { rows?: Standing[]; sentAt?: number } | undefined
       if (typeof payload?.sentAt === 'number' && payload.sentAt < newest) return
-      if (typeof payload?.sentAt === 'number') newest = payload.sentAt
       const rows = payload?.rows
       if (!Array.isArray(rows)) return
-      setStanding(rows.find((row) => row.id === participantId) || null)
+      const row = rows.find((entry) => entry?.id === participantId)
+      if (!row || !Number.isFinite(row.score) || !Array.isArray(row.badges)) return
+      if (typeof payload?.sentAt === 'number') newest = payload.sentAt
+      setStanding({ sessionId, row })
     })
     channel.on('broadcast', { event: 'hands_lowered' }, message => {
+      if (!active) return
       const target = (message.payload as { participantId?: unknown } | undefined)?.participantId
       if (target === '' || target === participantId) handsLoweredRef.current?.()
     })
@@ -270,8 +280,8 @@ export function useMyStanding(sessionId: string, participantId: string | null, o
     // page that has just opened is answered without asking.
     channel.subscribe()
 
-    return () => { void supabase.removeChannel(channel) }
+    return () => { active = false; void supabase.removeChannel(channel) }
   }, [participantId, sessionId])
 
-  return standing
+  return standing?.sessionId === sessionId && standing.row.id === participantId ? standing.row : null
 }

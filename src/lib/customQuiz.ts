@@ -1,6 +1,8 @@
 import type { QuizRequestedType } from '../types'
 
 export type CustomQuizSettings = {
+  sourceMode?: 'generate' | 'exam' | 'survey'
+  answerSeconds?: number | null
   requestedCount: number | null
   requestedType: QuizRequestedType
   direction: string

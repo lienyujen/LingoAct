@@ -69,13 +69,13 @@ test('heartbeat requests are serialized, pause in background and remove pagehide
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
   const document = { visibilityState: 'visible', addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) }
   const listeners = new Map()
-  let tick, initial
-  const window = { setTimeout: (callback) => { initial = callback; return 2 }, clearTimeout: () => { initial = null }, setInterval: (callback) => { tick = callback; return 1 }, clearInterval: () => { tick = null }, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) }
+  let tick, initial, timeoutMs
+  const window = { setTimeout: (callback, delay) => { initial = callback; timeoutMs = delay; return 2 }, clearTimeout: () => { initial = null }, setInterval: (callback) => { tick = callback; return 1 }, clearInterval: () => { tick = null }, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) }
   let calls = 0
   let release
   const client = { functions: { invoke: (_name, options) => { calls++; assert.equal(options.timeout, 10000); return new Promise((resolve) => { release = () => resolve({ error: null }) }) } } }
   const exports = {}
-  new Function('require', 'exports', 'window', 'document', 'navigator', compiled)(() => ({ requireSupabase: () => client }), exports, window, document, { onLine: true })
+  new Function('require', 'exports', 'window', 'document', 'navigator', 'Date', compiled)(() => ({ requireSupabase: () => client }), exports, window, document, { onLine: true }, { now: () => 10000 })
   const stop = exports.trackParticipantPresence({ sessionId: 'class', participantId: 'student', participantToken: 'test-token', locale: () => 'zh-TW' })
   assert.equal(calls, 0)
   initial(); tick(); tick()
@@ -84,6 +84,9 @@ test('heartbeat requests are serialized, pause in background and remove pagehide
   document.visibilityState = 'hidden'; listeners.get('visibilitychange')(); tick()
   assert.equal(calls, 1)
   document.visibilityState = 'visible'; listeners.get('visibilitychange')()
+  assert.equal(calls, 1, 'a fast return is coalesced with the previous heartbeat')
+  assert.equal(timeoutMs, 5000)
+  initial()
   assert.equal(calls, 2)
   stop()
   assert.equal(listeners.size, 0)

@@ -48,11 +48,13 @@ const dollarProblems = []
   const TAG = /\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$/g
   const openTags = new Map()
   lines.forEach((line, index) => {
-    const withoutTags = line.replace(TAG, '')
+    // Dollar signs in SQL string values include regex anchors.
+    const sql = line.replace(/'(?:[^']|'')*'/g, '')
+    const withoutTags = sql.replace(TAG, '')
     if (withoutTags.includes('$')) {
       dollarProblems.push(`  schema.sql:${index + 1} has a bare $ — a dollar-quote lost a dollar: ${line.trim()}`)
     }
-    for (const [tag] of line.matchAll(TAG)) {
+    for (const [tag] of sql.matchAll(TAG)) {
       openTags.set(tag, (openTags.get(tag) || 0) + 1)
     }
   })

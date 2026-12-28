@@ -11,6 +11,7 @@ import type { ParticipantLocale } from '../lib/participantI18n'
 import { downloadHref, publicFileUrl } from '../lib/fileLinks'
 import { isImageFile } from '../lib/fileKinds'
 import { PhotoCaptionCard } from './PhotoCaptionCard'
+import { OralTaskFeedback } from './OralTaskFeedback'
 import type { FileAnalysis, SharedFile } from '../types'
 
 type Props = {
@@ -73,9 +74,16 @@ export function ParticipantSharedFiles({ sessionId, locale, live = true }: Props
         {files.map((file) => (
           <li key={file.id}>
             <a
-              href={downloadHref(file.file_url || publicFileUrl(file.storage_path), file.name)}
+              href={file.storage_bucket === 'lingoact-teacher-files' ? '#' : downloadHref(file.file_url || publicFileUrl(file.storage_path), file.name)}
               rel="noreferrer"
               target="_blank"
+              onClick={file.storage_bucket === 'lingoact-teacher-files' ? async (event) => {
+                event.preventDefault()
+                const { data, error } = await requireSupabase().functions.invoke('participant-action', {
+                  body: { action: 'get_shared_file_download', sessionId, fileId: file.id },
+                })
+                if (!error && data?.url) window.location.assign(data.url)
+              } : undefined}
             >
               {file.name}
             </a>
@@ -152,6 +160,7 @@ function inLocale(analysis: FileAnalysis, locale: ParticipantLocale) {
     improvements: (chinese ? analysis.improvements_zh_tw : analysis.improvements_en)?.length
       ? (chinese ? analysis.improvements_zh_tw : analysis.improvements_en)
       : analysis.improvements_zh_tw || [],
+    oral_feedback: chinese || !analysis.oral_feedback?.en ? analysis.oral_feedback?.zh_tw : analysis.oral_feedback.en,
   }
 }
 
@@ -225,7 +234,7 @@ export function MyUploadList({ responses, locale }: { responses: MyResponse[]; l
               {!picture && <strong>{response.name}</strong>}
               {verdict && <span className={`file-verdict is-${verdict}`}>{participantText(locale, verdictKeys[verdict])}</span>}
               {typeof analysis?.score === 'number' && (
-                <span className="upload-score">{analysis.score} {participantText(locale, 'points')}</span>
+                <span className="upload-score">{analysis.oral_feedback && `${classroomMessage(locale, 'oralClassroomScore')} · `}{analysis.score} {participantText(locale, 'points')}</span>
               )}
               {!analysis && (
                 <span className="my-upload-status">
@@ -235,6 +244,7 @@ export function MyUploadList({ responses, locale }: { responses: MyResponse[]; l
             </div>
             {response.caption && <p className="my-upload-caption">{response.caption}</p>}
             {text?.summary && <p className="my-upload-summary">{text.summary}</p>}
+            {text?.oral_feedback && <OralTaskFeedback analysis={text.oral_feedback} locale={locale} />}
             {text && text.strengths.length > 0 && (
               <>
                 <h4>{participantText(locale, 'fileDidWell')}</h4>

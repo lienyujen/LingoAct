@@ -157,13 +157,15 @@ export async function translateQuizFeedback(db: ReturnType<typeof getAdminClient
 export async function translateFileFeedback(db: ReturnType<typeof getAdminClient>, sessionId: string, locale: string, rows: any[]) {
   const key = locale === 'zh-TW' ? 'zh_tw' : locale
   const sources: Record<string, TranslationSource> = {}
+  const fileFields = ['summary', 'strengths', 'improvements']
+  const oralFields = ['completeness', 'clarity', 'relevance', 'text_type', 'limitations']
   for (const row of rows) {
     const analysis = row.analysis_status === 'success' ? row.analysis_json : null
     if (!analysis || analysis.translations?.[key]) continue
     if (locale === 'zh-TW' && /\p{Script=Han}/u.test(analysis.summary_zh_tw || '')) continue
-    for (const field of ['summary', 'strengths', 'improvements']) {
-      const chinese = analysis[field + '_zh_tw']
-      const english = analysis[field + '_en']
+    for (const field of [...fileFields, ...(analysis.oral_feedback ? oralFields : [])]) {
+      const chinese = fileFields.includes(field) ? analysis[field + '_zh_tw'] : analysis.oral_feedback.zh_tw[field]
+      const english = fileFields.includes(field) ? analysis[field + '_en'] : analysis.oral_feedback.en?.[field]
       for (const [index, value] of (Array.isArray(chinese) ? chinese : [chinese]).entries()) {
         const source = explanationSource({ zh_tw: value, en: Array.isArray(english) ? english[index] : english })
         if (source) sources['file:' + row.id + ':' + field + ':' + index] = source
@@ -174,11 +176,16 @@ export async function translateFileFeedback(db: ReturnType<typeof getAdminClient
   return { translation_status: status, responses: rows.map(row => {
     if (!row.analysis_json || !values['file:' + row.id + ':summary:0']) return row
     const localized: Record<string, unknown> = {}
-    for (const field of ['summary', 'strengths', 'improvements']) {
-      const base = row.analysis_json[field + '_zh_tw']
-      localized[field] = Array.isArray(base)
+    const localizedField = (field: string, base: string | string[]) => Array.isArray(base)
         ? base.map((_value: string, index: number) => values['file:' + row.id + ':' + field + ':' + index] || base[index])
         : values['file:' + row.id + ':' + field + ':0'] || base
+    for (const field of fileFields) {
+      localized[field] = localizedField(field, row.analysis_json[field + '_zh_tw'])
+    }
+    if (row.analysis_json.oral_feedback) {
+      localized.oral_feedback = Object.fromEntries(oralFields.map(field => [field,
+        localizedField(field, row.analysis_json.oral_feedback.zh_tw[field]),
+      ]))
     }
     return { ...row, analysis_json: { ...row.analysis_json, translations: { ...row.analysis_json.translations, [key]: localized } } }
   }) }

@@ -518,6 +518,24 @@ export function levelCeiling(framework: string | null, code: string | null) {
 // A dispatch override changes this request, not the stored class default.
 export function dispatchLevelCode(framework: string | null | undefined, code: string | null | undefined, direction = ''): string | null {
   if (!direction) return code || null
+  direction = direction.normalize('NFKC')
+  if (framework === 'guoyu108' || framework === 'collegeChinese') {
+    const grades: Record<string, string> = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9', 十: '10', 十一: '11', 十二: '12' }
+    let chosen = code || null
+    for (const clause of direction.split(/[，,。;；\n]/)) {
+      if (/(?:不要|不用|不是|別|别|do\s+not|don't)/i.test(clause) || !/(?:改|換|换|調|调|提高|降低|set|use|change|switch)/i.test(clause)) continue
+      const school = clause.match(/(?:國小|国小|國中|国中|高中)?\s*(十二|十一|十|[一二三四五六七八九]|1[0-2]|[1-9])\s*(?:年級|年级)/)
+      const grade = school ? Number(grades[school[1]] || school[1]) : 0
+      const offset = school && /國中|国中/.test(school[0]) && grade <= 3 ? 6 : school && /高中/.test(school[0]) && grade <= 3 ? 9 : 0
+      const year = grade + offset
+      const schoolCode = year > 9 ? `h${year - 9}` : year > 6 ? `j${year - 6}` : year ? `g${year}` : null
+      const next = framework === 'collegeChinese'
+        ? /進階|进阶|advanced/i.test(clause) ? 'advanced' : /大一|freshman/i.test(clause) ? 'freshman' : null
+        : clause.match(/\b(g[1-6]|[jh][1-3])\b/i)?.[1]?.toLowerCase() || schoolCode
+      if (next && resolveLevel(framework, next)) chosen = next
+    }
+    return chosen
+  }
   if (['jlpt', 'jf', 'kana'].includes(framework || '')) {
     const entry = FRAMEWORKS[framework as Framework]
     let chosen = code || null

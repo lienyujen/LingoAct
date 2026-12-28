@@ -1,5 +1,6 @@
 import { classroomMessage } from '../lib/classroomMessages'
 import { PronunciationFeedback } from '../components/PronunciationFeedback'
+import { OralTaskFeedback } from '../components/OralTaskFeedback'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowsClockwise, BookOpen, ChartLineUp, ChatText, CircleNotch, Clock, DownloadSimple, ListChecks, Users } from '@phosphor-icons/react'
@@ -269,11 +270,12 @@ export function SessionReportPage() {
     [reportData?.questions, t],
   )
 
-  // One row per student per question, the way the mark itself was made.
+  // A multipart homework has one grade; each photo has its own description.
   const uploadSubmissions = useMemo(() => {
     const groups = new Map<string, FileResponse[]>()
+    const photoQuestions = new Set(reportData?.questions.filter(question => question.wants_caption).map(question => question.id))
     for (const response of reportData?.fileResponses || []) {
-      const key = `${response.question_id}:${response.participant_id}`
+      const key = photoQuestions.has(response.question_id) ? response.id : `${response.question_id}:${response.participant_id}`
       const existing = groups.get(key)
       if (existing) existing.push(response)
       else groups.set(key, [response])
@@ -282,7 +284,7 @@ export function SessionReportPage() {
       : response.analysis_status === 'unsupported' ? 2 : 1
     return [...groups.entries()].map(([key, files]) =>
       [key, [...files].sort((left, right) => rank(left) - rank(right))] as const)
-  }, [reportData?.fileResponses])
+  }, [reportData?.fileResponses, reportData?.questions])
 
   async function exportExcel() {
     if (!reportData || !analysis || !metrics) return
@@ -290,7 +292,7 @@ export function SessionReportPage() {
     setError('')
     try {
       const { exportSessionReport } = await import('../lib/exportSessionReport')
-      await exportSessionReport(reportData, analysis, metrics)
+      await exportSessionReport(reportData, analysis, metrics, locale)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('excelExportFailed'))
     } finally {
@@ -456,7 +458,7 @@ export function SessionReportPage() {
                           <summary>{classroomMessage(locale, item.pronunciation.kind ? 'readAloudFeedback' : 'pronunciationAnalysis')}</summary>
                           <PronunciationFeedback analysis={stored} locale={locale} translated={item} />
                         </details>
-                      )}</td>
+                      )}{item?.text_type && <OralTaskFeedback analysis={item} locale={locale} />}</td>
                       <td>{item?.strengths.join(listJoin) || '—'}</td>
                       <td>{item?.improvements.join(listJoin) || '—'}</td>
                     </tr>
@@ -479,6 +481,8 @@ export function SessionReportPage() {
                   const lead = files[0]
                   const item = lead.analysis_json
                   const meta = questionMeta.get(lead.question_id)
+                  const localFeedback = locale === 'zh-TW' || locale === 'zh-CN' || (locale === 'ja' && teachingLanguage === 'ja')
+                  const oral = localFeedback ? item?.oral_feedback?.zh_tw : item?.oral_feedback?.en || item?.oral_feedback?.zh_tw
                   return (
                     <tr key={key}>
                       <td>{meta ? `${meta.number}．${meta.type}` : '—'}</td>
@@ -490,7 +494,9 @@ export function SessionReportPage() {
                           : fileAnalysisLabels[lead.analysis_status] ? t(fileAnalysisLabels[lead.analysis_status]) : '—'}
                         <br />{typeof item?.score === 'number' ? t('points', { n: item.score }) : '—'}
                       </td>
-                      <td>{((locale === 'zh-TW' || locale === 'zh-CN' || (locale === 'ja' && teachingLanguage === 'ja')) ? item?.summary_zh_tw : item?.summary_en || item?.summary_zh_tw) || lead.error_message || '—'}</td>
+                      <td>{(localFeedback ? item?.summary_zh_tw : item?.summary_en || item?.summary_zh_tw) || lead.error_message || '—'}
+                        {oral && <OralTaskFeedback analysis={oral} locale={locale} />}
+                      </td>
                       <td>{((locale === 'zh-TW' || locale === 'zh-CN' || (locale === 'ja' && teachingLanguage === 'ja')) ? item?.strengths_zh_tw : item?.strengths_en?.length ? item.strengths_en : item?.strengths_zh_tw)?.join(listJoin) || '—'}</td>
                       <td>{((locale === 'zh-TW' || locale === 'zh-CN' || (locale === 'ja' && teachingLanguage === 'ja')) ? item?.improvements_zh_tw : item?.improvements_en?.length ? item.improvements_en : item?.improvements_zh_tw)?.join(listJoin) || '—'}</td>
                     </tr>

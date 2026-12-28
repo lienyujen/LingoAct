@@ -1,5 +1,6 @@
+import { handoffText } from '../lib/handoffText'
 import { PronunciationFeedback } from './PronunciationFeedback'
-import { MandarinOralFeedback } from './MandarinOralFeedback'
+import { OralTaskFeedback } from './OralTaskFeedback'
 import { ReadingEvidenceComparison } from './ReadingEvidence'
 import { activityNotice, classroomMessage } from '../lib/classroomMessages'
 import { RecordingComparison } from './RecordingComparison'
@@ -12,6 +13,7 @@ import { TimingRow } from './TimingRow'
 import { boardAction, loadBoard } from '../lib/boardData'
 import type { BoardSnapshot } from '../lib/boardData'
 import type { BoardPostKind } from '../types'
+import { useHotspotResult } from '../lib/useHotspotResult'
 import { HotspotReview } from './HotspotReview'
 import { HotspotImage } from './HotspotImage'
 import { parsePins, pinColor, pinLabel } from '../lib/hotspot'
@@ -37,7 +39,6 @@ type Props = {
   showStudentPrompt?: boolean
   question: Question | null
   // The capture a 圖上點選 question was answered on. Null for every other type.
-  screenshotUrl?: string | null
   answers: Answer[]
   audioResponses: AudioResponse[]
   fileResponses: FileResponse[]
@@ -55,6 +56,8 @@ type Props = {
   onlineCount: number
   onAnalyze: () => void
   onAnalyzeFile: (responseId: string) => void
+  onGradePending?: () => void
+  onScoreRecording?: (responseId: string, score: number) => Promise<void>
   onDrawUnanswered: (questionId: string) => void
   onSetCorrectAnswer: (answer: string) => void
   // Stopping and reopening belong to a question, not to the end of the lesson,
@@ -329,12 +332,14 @@ function SubmissionViewer({ plates, index, onClose, onMove }: {
 }
 
 function UploadResults({
-  anonymousEnabled, fileBusyId, fileResponses, question, onAnalyzeFile,
-}: Pick<Props, 'anonymousEnabled' | 'fileBusyId' | 'fileResponses' | 'onAnalyzeFile'> & { question: Question }) {
+  anonymousEnabled, fileBusyId, fileResponses, question, onAnalyzeFile, onGradePending, gradeProgress,
+}: Pick<Props, 'anonymousEnabled' | 'fileBusyId' | 'fileResponses' | 'onAnalyzeFile' | 'onGradePending' | 'gradeProgress'> & { question: Question }) {
   const t = usePresenterText()
+  const locale = usePresenterLocale()
   const [expanded, setExpanded] = useState('')
 
   const submissions = useMemo(() => {
+    if (question.wants_caption) return fileResponses.map((response) => [response])
     const groups = new Map<string, FileResponse[]>()
     for (const response of fileResponses) {
       const existing = groups.get(response.participant_id)
@@ -347,7 +352,7 @@ function UploadResults({
     const rank = (response: FileResponse) => response.analysis_status === 'success' ? 0
       : response.analysis_status === 'unsupported' ? 2 : 1
     return [...groups.values()].map((files) => [...files].sort((left, right) => rank(left) - rank(right)))
-  }, [fileResponses])
+  }, [fileResponses, question.wants_caption])
 
   const [zipping, setZipping] = useState(false)
   const [zipDone, setZipDone] = useState(0)
@@ -430,18 +435,24 @@ function UploadResults({
           {zipping ? <CircleNotch className="spin" size={15} /> : <DownloadSimple size={15} />}
           {zipping ? t('zipping', { done: zipDone, total: totalFiles }) : t('downloadAll', { n: totalFiles })}
         </button>
+        {onGradePending && <button type="button" disabled={Boolean(gradeProgress || fileBusyId) || !fileResponses.some(file => ['pending', 'failed'].includes(file.analysis_status)
+          && (!question.wants_caption || file.caption || file.caption_audio_duration_ms))} onClick={onGradePending}>
+          {gradeProgress ? t('marking', gradeProgress) : handoffText(locale, 'markRemaining')}
+        </button>}
       </div>
       {zipError && <p className="error">{uiText(zipError)}</p>}
       <ul className="file-list upload-answer-list">
         {submissions.map((files, index) => {
           const lead = files[0]
           const result = lead.analysis_json
+          const groupId = question.wants_caption ? lead.id : lead.participant_id
+          const hasDescription = Boolean(lead.caption?.trim() || lead.caption_audio_duration_ms || lead.caption_audio_url)
           const verdict = result?.verdict || ''
           const busy = files.some((file) => fileBusyId === file.id || file.analysis_status === 'analyzing')
           const preview = files.find((file) => isImageFile(file.mime_type, file.name) && file.file_url)
           const failure = files.find((file) => file.error_message && file.analysis_status !== 'success')
           return (
-            <li key={lead.participant_id}>
+            <li key={groupId}>
               <div className="file-response-row">
                 {preview ? (
                   <button
@@ -452,7 +463,7 @@ function UploadResults({
                       // A real window on the desktop, where marking a class
                       // means looking at each page at the size it was written.
                       if (window.lingoActDesktop?.openSubmissionReview) {
-                        void window.lingoActDesktop.openSubmissionReview(question.session_id, question.id)
+                        void window.lingoActDesktop.openSubmissionReview(question.session_id, question.id, preview.id)
                         return
                       }
                       const at = plates.findIndex((plate) => plate.url === preview.file_url)
@@ -477,8 +488,8 @@ function UploadResults({
                   </span>
                   <span className="upload-verdict-line">
                     {verdict && <span className={`file-verdict is-${verdict}`}>{verdictLabels[verdict] ? t(verdictLabels[verdict]) : verdict}</span>}
-                    {typeof result?.score === 'number' && <span className="upload-score">{t('points', { n: result.score })}</span>}
-                    {!verdict && (
+                    {typeof result?.score === 'number' && <span className="upload-score">{result.oral_feedback && `${classroomMessage(locale, 'oralClassroomScore')} · `}{t('points', { n: result.score })}</span>}
+                    {!verdict && !result?.oral_feedback && (
                       <span className={`file-analysis-status is-${lead.analysis_status}`}>
                         {t(uploadStatusLabels[lead.analysis_status])}
                       </span>
@@ -497,7 +508,7 @@ function UploadResults({
                       <DownloadSimple size={15} />{t('download')}{files.length > 1 ? ` ${fileIndex + 1}` : ''}
                     </a>
                   ))}
-                  {lead.analysis_status !== 'unsupported' && (
+                  {lead.analysis_status !== 'unsupported' && (!question.wants_caption || hasDescription) && (
                     <button disabled={busy} type="button" onClick={() => onAnalyzeFile(lead.id)}>
                       {busy ? <CircleNotch className="spin" size={15} /> : <Sparkle size={15} />}
                       {lead.analysis_status === 'success' ? t('markAgain') : t('aiMark')}
@@ -507,9 +518,9 @@ function UploadResults({
                     <button
                       className="ghost-button"
                       type="button"
-                      onClick={() => setExpanded(expanded === lead.participant_id ? '' : lead.participant_id)}
+                      onClick={() => setExpanded(expanded === groupId ? '' : groupId)}
                     >
-                      {expanded === lead.participant_id ? t('collapse') : t('seeMarking')}
+                      {expanded === groupId ? t('collapse') : t('seeMarking')}
                     </button>
                   )}
                 </div>
@@ -525,9 +536,10 @@ function UploadResults({
                 </div>
               ))}
               {failure && <p className="muted file-analysis-error">{failure.error_message}</p>}
-              {expanded === lead.participant_id && result && (
+              {expanded === groupId && result && (
                 <div className="file-analysis-detail">
                   <p>{result.summary_zh_tw}</p>
+                  {result.oral_feedback && <OralTaskFeedback analysis={result.oral_feedback.zh_tw} locale={locale} />}
                   {result.strengths_zh_tw.length > 0 && (
                     <>
                       <h4>{t('didWell')}</h4>
@@ -566,13 +578,17 @@ function UploadResults({
 // teacher wants here is not how many were wrong but where they all went —
 // eighteen pins in one place is the next thing to explain.
 function HotspotResults(props: Props & { question: Question }) {
-  const { anonymousEnabled, answers, question, screenshotUrl } = props
+  const { anonymousEnabled, question } = props
+  const { result, loadFailed, load } = useHotspotResult(question.session_id, question.id)
+  const answers = result?.answers ?? (question.hotspot_live ? [] : props.answers)
+  const screenshotUrl = result?.imageUrl
   const locale = usePresenterLocale()
   const t = usePresenterText()
   const [expanded, setExpanded] = useState(false)
 
   const pins = answers.flatMap((entry, index) => parsePins(entry.answer_values).map((point) => ({
     ...point,
+    participantId: entry.participant_id,
     label: pinLabel(entry.participant_name, anonymousEnabled, index),
     color: pinColor(entry.participant_id),
   })))
@@ -601,7 +617,8 @@ function HotspotResults(props: Props & { question: Question }) {
         )}
       </div>
       {question.prompt_text && <p className="detected-question">{activityNotice(question.prompt_text, locale)}</p>}
-      <p className="muted">{t('hotspotTally', { people: answers.length, pins: pins.length })}</p>
+      {loadFailed && <p role="alert" className="error">{t('hotspotUpdateFailed')} <button type="button" onClick={() => void load()}>{t('tryAgainLater')}</button></p>}
+      <p className="muted">{handoffText(locale, 'hotspotRespondents', { n: new Set(pins.map(pin => pin.participantId)).size })}</p>
       {screenshotUrl
         ? (
           <button className="hotspot-thumb-button" title={t('hotspotEnlarge')} type="button" onClick={enlarge}>
@@ -774,6 +791,27 @@ function BoardResults(props: Props & { question: Question }) {
   )
 }
 
+function ManualRecordingScore({ response, locale, onSave }: {
+  response: AudioResponse
+  locale: string
+  onSave: (responseId: string, score: number) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const t = usePresenterText()
+  return <form className="manual-recording-score" onSubmit={async event => {
+    event.preventDefault()
+    const score = Number(new FormData(event.currentTarget).get('score'))
+    setBusy(true)
+    setFailed(false)
+    try { await onSave(response.id, score) } catch { setFailed(true) } finally { setBusy(false) }
+  }}>
+    <label>{handoffText(locale, 'manualScore')} <input name="score" type="number" min={0} max={100} step={1} required defaultValue={response.score ?? ''} disabled={busy} /></label>
+    <button type="submit" disabled={busy}>{handoffText(locale, 'saveScore')}</button>
+    {failed && <p role="alert">{t('aiMarkFailed')}</p>}
+  </form>
+}
+
 export function QuestionResult(props: Props) {
   const t = usePresenterText()
   const locale = usePresenterLocale()
@@ -872,7 +910,7 @@ export function QuestionResult(props: Props) {
   // like the other panels and gets its own.
   if (question.type === 'board') return <BoardResults key={question.id} {...props} question={question} />
 
-  if (question.type === 'hotspot') return <HotspotResults {...props} question={question} />
+  if (question.type === 'hotspot') return <HotspotResults key={question.id} {...props} question={question} />
 
   if (question.type === 'file_upload' || question.type === 'drawing') {
     return (
@@ -889,6 +927,8 @@ export function QuestionResult(props: Props) {
             fileResponses={props.fileResponses}
             question={question}
             onAnalyzeFile={props.onAnalyzeFile}
+            onGradePending={props.onGradePending}
+            gradeProgress={props.gradeProgress}
           />
         </section>
         <AiAnalysisPanel {...props} />
@@ -918,10 +958,11 @@ export function QuestionResult(props: Props) {
                   </div>
                   <RecordingComparison response={response} locale={locale} />
                   <RecordingPlayer recording={response} locale={locale} />
-                  {response.analysis_status === 'success' && result ? (
+                  {question.audio_ai_grading === false && props.onScoreRecording && <ManualRecordingScore response={response} locale={locale} onSave={props.onScoreRecording} />}
+                  {question.audio_ai_grading === false ? null : response.analysis_status === 'success' && result ? (
                     <>
                       <p className="audio-feedback-summary">{result.summary}</p>
-                      {result.text_type ? <MandarinOralFeedback analysis={result} locale={locale} /> : (
+                      {result.text_type ? <OralTaskFeedback analysis={result} locale={locale} /> : (
                         <div className="audio-analysis-grid">
                           <div><strong>{t('audioRelevance')}</strong><p>{result.relevance}</p></div>
                           <div><strong>{t('audioClarity')}</strong><p>{result.clarity}</p></div>

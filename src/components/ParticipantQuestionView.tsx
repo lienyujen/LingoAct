@@ -1,3 +1,4 @@
+import { handoffText } from '../lib/handoffText'
 import { isBopomofoReading } from '../../supabase/functions/_shared/zhuyin-ruby.ts'
 import { activityNotice } from '../lib/classroomMessages'
 import { useEffect, useState } from 'react'
@@ -120,7 +121,7 @@ export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy,
         <ParticipantLiveHotspot
           {...hotspotCredentials}
           key={question.id}
-          active={acceptingAnswers && Boolean(sessionActive)}
+          active={acceptingAnswers && Boolean(sessionActive) && !question.hotspot_pins_paused}
           imageUrl={imageUrl}
           limit={question.max_pins || 1}
           locale={locale}
@@ -204,6 +205,14 @@ export function ParticipantQuestionView({ question, answer, imageUrl, audioBusy,
           <button disabled={!selectedOptions.length} type="submit"><PaperPlaneTilt size={18} />{participantText(locale, 'submitAnswer')}</button>
         </form>
       )}
+      {answer && question.type === 'multiple_choice' && question.status !== 'active' && typeof answer.is_correct === 'boolean'
+        && Boolean(question.correct_answer || question.correct_answers?.length) && (
+          <p className={answer.is_correct ? 'success' : 'muted'}>
+            {handoffText(locale, answer.is_correct ? 'correct' : 'tryAgain')}
+            {!answer.is_correct && ' · ' + (question.correct_answers?.length ? question.correct_answers : [question.correct_answer])
+              .map(option => translatedOptions[question.options.indexOf(option || '')] || option).join(' / ')}
+          </p>
+        )}
       {!answer && !isAudioQuestion && acceptingAnswers && question.type !== 'short_answer' && !question.allow_multiple && (
         <div className="choice-list">
           {question.options.map((option, index) => (

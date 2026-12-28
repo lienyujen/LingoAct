@@ -110,6 +110,7 @@ export async function dispatchListeningQuestion(input: {
   // Read aloud turns the clip into a model recording the learner speaks against,
   // instead of a passage they are tested on.
   mode?: 'audio' | 'read_aloud'
+  audioAiGrading?: boolean
   prepareSeconds?: number | null
   answerSeconds?: number | null
   screenshotId?: string | null

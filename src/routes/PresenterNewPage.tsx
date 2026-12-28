@@ -317,12 +317,14 @@ export function PresenterNewPage() {
           <ArrowsClockwise size={18} />{uiText("課堂紀錄與進行中的課")}</button>
         <button className="ghost-button manage-sessions-button" disabled={busy} type="button" onClick={() => setSystemSetupOpen(true)}>
           <Gear size={18} />{uiText("系統設定")}</button>
-        <p className="app-credit">
-          <a href="https://lingoact.ehuayu.org/about" rel="noreferrer" target="_blank">LingoAct</a>
-          {APP_PROFILE.id === 'japanese' ? ` | ${uiText('設計與開發')} ` : ' | Designed and Developed by '}
-          <a href="https://www.facebook.com/lienyujen/" rel="noreferrer" target="_blank">Yujen Lien</a>
-        </p>
-        <AppUpdates />
+        <div className="app-credit">
+          <p>
+            <a href="https://lingoact.ehuayu.org/about" rel="noreferrer" target="_blank">LingoAct</a>
+            {APP_PROFILE.id === 'japanese' ? ` | ${uiText('設計與開發')} ` : ' | Designed and Developed by '}
+            <a href="https://www.facebook.com/lienyujen/" rel="noreferrer" target="_blank">Yujen Lien</a>
+          </p>
+          <AppUpdates />
+        </div>
       </form>
       {/* Reachable after setup too, so keys can be added or the project changed
           without having to clear the configuration first. */}

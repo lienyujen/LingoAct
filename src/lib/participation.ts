@@ -1,6 +1,6 @@
 import { presenterLookup } from './presenterI18n'
 import type { PresenterT } from './presenterI18n'
-import type { Answer, BoardPost, FileResponse, Message, Participant, Question, QuizAttempt } from '../types'
+import type { Answer, AudioResponse, BoardPost, FileResponse, Message, Participant, Question, QuizAttempt } from '../types'
 
 // One definition of "how involved was this student", shared by the live roster
 // and the exported report so the two can never disagree.
@@ -42,14 +42,18 @@ export type ParticipationRow = {
 
 export type ParticipationQuiz = Pick<QuizAttempt, 'question_id' | 'participant_id' | 'submitted_at' | 'status' | 'total_score' | 'max_score'>
 export type ParticipationUpload = Pick<FileResponse, 'question_id' | 'participant_id' | 'submitted_at' | 'analysis_status' | 'analysis_json'>
+export type ParticipationAudio = Pick<AudioResponse, 'question_id' | 'participant_id' | 'score' | 'analysis_status'>
 export type ParticipationPost = Pick<BoardPost, 'question_id' | 'participant_id' | 'deleted_at' | 'reply_to'>
 
 type Input = {
+  endedAt?: string | null
   participants: Participant[]
   questions: Question[]
   answers: Answer[]
   messages: Message[]
   quizAttempts: ParticipationQuiz[]
+  audioMarks?: ParticipationAudio[]
+  surveyQuestionIds?: string[]
   // Wins from the buzzer round, which live in session_events rather than in
   // answers — being first on the buzzer is the same kind of quick as being
   // first to submit.
@@ -80,7 +84,9 @@ export function answerableQuestions(questions: Question[]) {
 // lookup. It defaults to Chinese for the Excel export, whose every heading is
 // Chinese: a workbook half in one language reads worse than one wholly in it.
 export function participationRows(input: Input, t: PresenterT = presenterLookup('zh-TW')): ParticipationRow[] {
-  const assignments = answerableQuestions(input.questions)
+  const surveys = new Set(input.surveyQuestionIds || [])
+  const assignments = answerableQuestions(input.questions).filter(question => !surveys.has(question.id)
+    && question.status !== 'draft' && (input.endedAt || question.status === 'stopped' || question.status === 'closed'))
   const liveHotspots = new Set(input.questions.filter(question => question.hotspot_live).map(question => question.id))
 
   // Being among the first to answer is the part of "keen" that a raw count
@@ -88,7 +94,7 @@ export function participationRows(input: Input, t: PresenterT = presenterLookup(
   const quickByParticipant = new Map<string, number>()
   const byQuestion = new Map<string, Answer[]>()
   for (const answer of input.answers) {
-    if (liveHotspots.has(answer.question_id)) continue
+    if (liveHotspots.has(answer.question_id) || surveys.has(answer.question_id)) continue
     if (!byQuestion.has(answer.question_id)) byQuestion.set(answer.question_id, [])
     byQuestion.get(answer.question_id)?.push(answer)
   }
@@ -115,6 +121,12 @@ export function participationRows(input: Input, t: PresenterT = presenterLookup(
 
   // A student who photographed three pages carries the same mark on all three
   // rows, so each question counts once: an essay is one score, not three.
+  const spokenScores = new Map<string, { total: number; count: number }>()
+  for (const mark of input.audioMarks || []) {
+    if (mark.analysis_status !== 'success' || typeof mark.score !== 'number' || !Number.isFinite(mark.score)) continue
+    const previous = spokenScores.get(mark.participant_id) || { total: 0, count: 0 }
+    spokenScores.set(mark.participant_id, { total: previous.total + mark.score, count: previous.count + 1 })
+  }
   const uploadByParticipant = new Map<string, { total: number; count: number }>()
   const countedUploads = new Set<string>()
   for (const mark of input.uploadMarks || []) {
@@ -171,7 +183,7 @@ export function participationRows(input: Input, t: PresenterT = presenterLookup(
     let score = 0
     // A live hotspot is scored by the teacher's areas. Its archived pins
     // still belong in the participation record.
-    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id)).length * 10
+    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id) && !surveys.has(id)).length * 10
     score += correctCount * 5
     score += quickCount * 5
     score += buzzerWins * 5
@@ -186,10 +198,14 @@ export function participationRows(input: Input, t: PresenterT = presenterLookup(
     // assessed on screen. Correct uploads also reach correctCount through the
     // answer row the marker writes back, the same as any other question.
     if (uploadScore !== null) score += Math.round((uploadScore / 100) * 20)
+    const speaking = spokenScores.get(participant.id)
+    if (speaking) score += Math.round(speaking.total / (speaking.count * 5))
     // Attention is worth acknowledging in both directions, but only once the
     // student has been present long enough for the figure to mean anything.
-    if (focusStreakMs >= 10 * 60_000) score += 10
-    else if (onlineMs >= 10 * 60_000 && unfocusedMs >= 10 * 60_000) score -= 10
+    const endedAt = input.endedAt || participant.removed_at
+    const absenceMs = endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(participant.last_seen_at) - 75_000) : 0
+    if (onlineMs + absenceMs >= 10 * 60_000 && unfocusedMs + absenceMs >= 10 * 60_000) score -= 10
+    else if (focusStreakMs >= 10 * 60_000) score += 10
 
     const badges: Badge[] = []
     const assigned = assignments.filter(question => !question.target_participant_ids || question.target_participant_ids.includes(participant.id))

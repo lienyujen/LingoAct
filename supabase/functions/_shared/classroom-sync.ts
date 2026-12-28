@@ -20,3 +20,7 @@ export function notifyHandsLowered(supabase: ReturnType<typeof getAdminClient>, 
 export function notifyQuizScoreChanged(supabase: ReturnType<typeof getAdminClient>, sessionId: string) {
   notify(supabase, sessionId, 'score_sources_changed', { source: 'quiz' })
 }
+
+export function notifyAudioScoreChanged(supabase: ReturnType<typeof getAdminClient>, sessionId: string) {
+  notify(supabase, sessionId, 'score_sources_changed', { source: 'audio' })
+}

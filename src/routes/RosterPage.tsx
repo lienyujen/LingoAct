@@ -1,13 +1,15 @@
+import type { ParticipationAudio } from '../lib/participation'
+import { handoffText } from '../lib/handoffText'
 import { groupText } from '../lib/groupText'
 import { groupStandings } from '../lib/classroomGroups'
 import { ManualClassroomGroups } from '../components/ManualClassroomGroups'
 import { onlineClassIds } from '../lib/classroomProjection'
-import { createBatchedRefresh, createRealtimeSnapshot } from '../lib/realtimeSnapshot'
+import { createBatchedRefresh, createRealtimeSnapshot, readScoreRows } from '../lib/realtimeSnapshot'
 import { createSerializedReload } from '../lib/serializedReload'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { CheckCircle, ClipboardText, Hand, HandPointing, Network, Plus, SortDescending, UserMinus, Users, X } from '@phosphor-icons/react'
+import { CheckCircle, ClipboardText, Hand, LinkSimpleHorizontalIcon, Network, Plus, SortDescending, UserMinus, Users, X } from '@phosphor-icons/react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RosterManager } from '../components/RosterManager'
 import { edgeFunctionErrorMessage } from '../lib/edgeError'
@@ -87,13 +89,13 @@ export function RosterPage() {
   // being taught in.
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [session, setSession] = useState<Session | null>(null)
+  const [audioMarks, setAudioMarks] = useState<ParticipationAudio[]>([])
   const [uploadMarks, setUploadMarks] = useState<FileResponse[]>([])
   const [events, setEvents] = useState<SessionEvent[]>([])
   const [sort, setSort] = useState<SortMode>('engagement')
   const [roster, setRoster] = useState<ClassRoster | null>(null)
   const [managerOpen, setManagerOpen] = useState(false)
   const [busyId, setBusyId] = useState('')
-  const [calling, setCalling] = useState('')
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null)
   const [error, setError] = useState('')
   const { onlineParticipantIds } = useSessionPresence(sessionId, { role: 'presenter' })
@@ -122,12 +124,12 @@ export function RosterPage() {
     const supabase = requireSupabase()
     participantSnapshot.current.begin()
     const [p, q, a, m, e, pt, s] = await Promise.all([
-      supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').limit(5000),
-      supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').limit(500),
-      supabase.from('answers').select('*').eq('session_id', sessionId).limit(10000),
-      supabase.from('messages').select('*').eq('session_id', sessionId).limit(5000),
-      supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').limit(2000),
-      supabase.from('participant_points').select('*').eq('session_id', sessionId).limit(5000),
+      readScoreRows((start, end) => supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
+      readScoreRows((start, end) => supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
+      readScoreRows((start, end) => supabase.from('answers').select('*').eq('session_id', sessionId).order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
+      readScoreRows((start, end) => supabase.from('messages').select('*').eq('session_id', sessionId).order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
+      readScoreRows((start, end) => supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
+      readScoreRows((start, end) => supabase.from('participant_points').select('*').eq('session_id', sessionId).order('id').range(start, end)).then(data => ({ data, error: null }), error => ({ data: null, error })),
       supabase.from('sessions').select('*').eq('id', sessionId).maybeSingle(),
     ])
     // Someone the presenter removed keeps their row, because everything they
@@ -135,11 +137,11 @@ export function RosterPage() {
     if (p.error) participantSnapshot.current.abort()
     else participantSnapshot.current.replace({ participants: p.data || [] })
     setParticipants(participantSnapshot.current.rows<Participant>('participants').filter(entry => !entry.removed_at))
-    setQuestions((q.data || []) as Question[])
-    setAnswers((a.data || []) as Answer[])
-    setMessages((m.data || []) as Message[])
-    setEvents((e.data || []) as SessionEvent[])
-    setPoints((pt.data || []) as ParticipantPoint[])
+    if (!q.error) setQuestions((q.data || []) as Question[])
+    if (!a.error) setAnswers((a.data || []) as Answer[])
+    if (!m.error) setMessages((m.data || []) as Message[])
+    if (!e.error) setEvents((e.data || []) as SessionEvent[])
+    if (!pt.error) setPoints((pt.data || []) as ParticipantPoint[])
     setSession((s.data || null) as Session | null)
     // Say so rather than showing a zero. A missing grant on this table comes back
     // as an error here and an empty array, so the + button appeared to do nothing
@@ -155,9 +157,9 @@ export function RosterPage() {
     // score would be wrong without them.
     const presenterToken = getPresenterCredential(sessionId)
     if (presenterToken === null) return
-    const [quizResult, uploadResult, boardResult] = await Promise.all([
+    const [quizResult, uploadResult, boardResult, audioResult] = await Promise.all([
       supabase.functions.invoke('presenter-action', {
-        body: { action: 'get_session_custom_quiz_results', sessionId, presenterToken },
+        body: { action: 'get_session_custom_quiz_results', sessionId, presenterToken, attemptsOnly: true },
       }),
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_file_responses', sessionId, presenterToken },
@@ -165,10 +167,12 @@ export function RosterPage() {
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_session_board_posts', sessionId, presenterToken },
       }),
+      supabase.functions.invoke('presenter-action', { body: { action: 'get_session_audio_scores', sessionId, presenterToken } }),
     ])
     if (quizResult.data) setQuiz(quizResult.data as SessionCustomQuizResults)
-    setUploadMarks((uploadResult.data?.responses || []) as FileResponse[])
-    setBoardPosts((boardResult.data?.posts || []) as BoardPost[])
+    if (uploadResult.data) setUploadMarks((uploadResult.data.responses || []) as FileResponse[])
+    if (audioResult.data) setAudioMarks((audioResult.data.responses || []) as ParticipationAudio[])
+    if (boardResult.data) setBoardPosts((boardResult.data.posts || []) as BoardPost[])
   }), [sessionId, serializedRosterLoad])
 
   // A class of 145 writes last_seen_at 4.8 times a second between them, and
@@ -251,13 +255,57 @@ export function RosterPage() {
     for (const award of points) {
       const points = totals.get(award.participant_id) || { total: 0, manual: 0 }
       points.total += award.points
-      if (!award.hotspot_question_id) points.manual += award.points
+      if (!award.hotspot_question_id && !award.group_award_id) points.manual += award.points
       totals.set(award.participant_id, points)
     }
     return totals
   }, [points])
 
   const groupState = session?.classroom_groups
+  const [groupAwards, setGroupAwards] = useState<Record<string, string> | null>(null)
+  const awardRequest = useRef<string | null>(null)
+  const separateNumbers = useMemo(() => {
+    const sameName = new Map<string, Participant[]>()
+    for (const person of participants) {
+      if (!person.identity_separated || person.removed_at) continue
+      const name = person.name.trim().toLowerCase()
+      const peers = sameName.get(name) || []
+      peers.push(person)
+      sameName.set(name, peers)
+    }
+    const numbers = new Map<string, number>()
+    for (const peers of sameName.values()) {
+      if (peers.length < 2) continue
+      peers.sort((a, b) => a.joined_at.localeCompare(b.joined_at) || a.id.localeCompare(b.id))
+        .forEach((person, index) => numbers.set(person.id, index + 1))
+    }
+    return numbers
+  }, [participants])
+
+  async function awardGroups() {
+    const awards = Object.fromEntries(Object.entries(groupAwards || {}).filter(([, value]) => value.trim()).map(([id, value]) => [id, Number(value)]))
+    if (!Object.keys(awards).length) return
+    awardRequest.current ??= crypto.randomUUID()
+    setBusyId('group-awards')
+    try {
+      if (await callPresenter({ action: 'award_group_points', requestId: awardRequest.current, awards }, t('awardFailed'))) {
+        awardRequest.current = null
+        setGroupAwards(null)
+        await load()
+      }
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function splitDevices(participantId: string) {
+    setBusyId(participantId)
+    try {
+      if (await callPresenter({ action: 'split_participant_devices', participantId }, handoffText(locale, 'splitDevices'))) await load()
+    } finally {
+      setBusyId('')
+    }
+  }
 
   const rows = useMemo(() => {
     const computed = participationRows({
@@ -266,6 +314,8 @@ export function RosterPage() {
       answers,
       messages,
       quizAttempts: quiz?.attempts || [],
+      audioMarks,
+      surveyQuestionIds: quiz?.quizzes.filter(item => typeof item.survey_description === 'string').map(item => item.question_id),
       buzzerWins: buzzerWinsFrom(events),
       uploadMarks,
       boardPosts,
@@ -327,7 +377,7 @@ export function RosterPage() {
   // boardPosts belongs here: the cards arrive from their own call, so a memo
   // that did not watch them left 未作答 wrong until something else happened to
   // change and force a recompute.
-  }, [answers, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, t, uploadMarks])
+  }, [answers, audioMarks, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, t, uploadMarks])
 
   const sortedRows = useMemo(() => {
     const scored = rows.some(row => row.score > 0)
@@ -419,16 +469,11 @@ export function RosterPage() {
     const { id } = pendingRemoval
     setBusyId(id)
     if (await callPresenter({ action: 'remove_participant', participantId: id }, t('removeFailed'))) {
+      applyParticipant({ eventType: 'DELETE', old: { id }, new: {} })
       await load()
     }
     setBusyId('')
     setPendingRemoval(null)
-  }
-
-  async function callOn(participantId: string, name: string) {
-    setCalling(participantId)
-    await callPresenter({ action: 'draw_lottery', candidateIds: [participantId] }, t('callOnFailed', { name }))
-    setCalling('')
   }
 
   function cycleSort() {
@@ -499,9 +544,12 @@ export function RosterPage() {
             <Hand size={14} />{raisedCount}
           </button>
         )}
-        <button className="roster-sort" type="button" title={t('toggleSort')} onClick={cycleSort}>
+        <div className="roster-toolbar-actions">
+          {!!groupState?.groups.length && <button className="roster-sort" type="button" aria-expanded={groupAwards !== null} disabled={busyId === 'group-awards'} onClick={() => setGroupAwards(current => current ? null : {})}>{handoffText(locale, 'groupPoints')}</button>}
+          <button className="roster-sort" type="button" title={t('toggleSort')} onClick={cycleSort}>
           <SortDescending size={14} />{t(sortLabels[sort])}
         </button>
+        </div>
       </div>
 
       {activeQuestion && (
@@ -509,14 +557,31 @@ export function RosterPage() {
       )}
       {error && <p className="error roster-error">{uiText(error)}</p>}
 
-      {sortedRows.length ? (
+      {groupAwards && groupState?.groups.length ? <form onSubmit={event => { event.preventDefault(); void awardGroups() }}>
+        <ol className="roster-list">{groupState.groups.map(group => (
+          <li className="roster-row" key={group.id}>
+            <label htmlFor={'group-award-' + group.id}>{group.icon} {group.name}</label>
+            <input className="roster-group-award" id={'group-award-' + group.id} type="number" min={1} max={2147483647} step={1}
+              value={groupAwards[group.id] || ''} disabled={busyId === 'group-awards'} onChange={event => {
+                awardRequest.current = null
+                setGroupAwards({ ...groupAwards, [group.id]: event.target.value })
+              }} />
+          </li>
+        ))}</ol>
+        <div className="modal-actions">
+          <button type="button" className="ghost-button" disabled={busyId === 'group-awards'} onClick={() => setGroupAwards(null)}>{t('cancel')}</button>
+          <button type="submit" disabled={busyId === 'group-awards' || !Object.values(groupAwards).some(Boolean)}>{handoffText(locale, 'confirmPoints')}</button>
+        </div>
+      </form> : sortedRows.length ? (
         <ol className="roster-list">
           {sortedRows.map((row) => {
             const participation = row.participation
             const pending = Boolean(activeQuestion) && row.online
               && !participation?.answeredQuestionIds.has(activeQuestion?.id || '')
             // Away for a stretch rather than a moment between tabs.
+            const awayMinutes = minutes(participation?.unfocusedMs || 0)
             const distracted = row.online && (participation?.unfocusedMs || 0) >= 2 * 60_000
+            const splitLabel = handoffText(locale, 'splitDevices')
             const classes = ['roster-row']
             if (!participation) classes.push('is-absent')
             else if (!row.online) classes.push('is-offline')
@@ -543,7 +608,15 @@ export function RosterPage() {
                   <span className={`roster-dot${row.online ? ' is-online' : ''}`} />
                 )}
                 <span className="roster-name">
-                  {row.name}
+                  <span className="roster-name-text" title={row.name}>{row.name}</span>
+                  {participation && separateNumbers.has(participation.participant.id) && <span className="roster-tag is-quiet">{separateNumbers.get(participation.participant.id)}</span>}
+                  {participation && (participation.participant.device_count || 1) > 1 && (
+                    <button className="roster-device-link" type="button" disabled={busy}
+                      title={splitLabel} aria-label={splitLabel + ' · ' + row.name}
+                      onClick={() => void splitDevices(participation.participant.id)}>
+                      <LinkSimpleHorizontalIcon size={15} weight="regular" aria-hidden="true" />
+                    </button>
+                  )}
                   {row.group && <span role="img" aria-label={row.group.name} title={row.group.name}>{row.group.icon}</span>}
                   {/* A green tick means this line on the class list was claimed by
                       somebody who actually joined — the one thing a teacher is
@@ -562,7 +635,7 @@ export function RosterPage() {
                   {!row.onRoster && roster && <span className="roster-tag is-unlisted">{t('tagUnlisted')}</span>}
                   {!participation && <span className="roster-tag is-absent">{t('tagAbsent')}</span>}
                   {pending && <span className="roster-tag is-pending">{t('tagPending')}</span>}
-                  {distracted && <span className="roster-tag is-distracted">{t('tagAway', { n: minutes(participation?.unfocusedMs || 0) })}</span>}
+                  {distracted && <span className="roster-tag is-distracted" title={t('tagAway', { n: awayMinutes })}>{t('minutes', { n: awayMinutes })}</span>}
                 </span>
 
                 {/* Nothing below this point applies to a name nobody has joined
@@ -606,16 +679,6 @@ export function RosterPage() {
                       onClick={() => void award(participation.participant.id)}
                     >
                       <Plus size={14} />
-                    </button>
-                    <button
-                      aria-label={t('callOn', { name: row.name })}
-                      className="roster-call"
-                      disabled={!row.online || calling === participation.participant.id}
-                      title={t('callOnHint')}
-                      type="button"
-                      onClick={() => void callOn(participation.participant.id, row.name)}
-                    >
-                      <HandPointing size={14} />
                     </button>
                     <button
                       aria-label={t('removeLabel', { name: row.name })}

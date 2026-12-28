@@ -77,7 +77,54 @@ test('file, oral and writing assessment requests carry Mainland policy and prese
 })
 
 
-test('Mandarin oral responses use task-level OPI-informed observations in both feedback languages', async () => {
+test('photo descriptions keep feedback without publishing a contradictory score', async () => {
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
+ let request, payload
+ globalThis.fetch = async (_url, options) => {
+  request = JSON.parse(options.body)
+  return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] })
+ }
+ const photo = { promptText: '介紹你拍的照片。', files: [{ fileName: 'photo.jpg', mimeType: 'image/jpeg', fileBytes: new Uint8Array([1]) }] }
+ const audio = { mimeType: 'audio/wav', bytes: new Uint8Array([2]) }
+ try {
+  for (const [performance_band, score, audio_evidence, expected] of [
+   ['meets_expectations', 1, 'clear', null], ['meets_expectations', 92, 'clear', 92],
+   ['developing', 62, 'partly_unclear', 62], ['limited', 1, 'clear', 1],
+   ['meets_expectations', 99, 'unintelligible_speech', null], ['meets_expectations', 99, 'no_speech', null],
+   ['meets_expectations', 101, 'clear', null], ['meets_expectations', 92.5, 'clear', null],
+  ]) {
+   payload = { performance_band, score, audio_evidence, transcript: '昨天是冬至。', summary: '有說明照片的內容。',
+    text_type: '句子', translations: { en: { score: 1, text_type: 'Sentences' } } }
+   const result = await analyzeFileResponse({ ...photo, caption: { text: null, audio } })
+   assert.equal(result.score, expected)
+   assert.equal(result.summary_zh_tw, payload.summary)
+   assert.equal(result.oral_feedback.en.text_type, 'Sentences')
+   assert.equal(result.verdict, undefined)
+   assert.equal(result.transcript, undefined)
+   assert.match(request.systemInstruction.parts[0].text, /滿分 100/)
+   const schema = request.generationConfig.responseFormat.text.schema
+   assert.ok(schema.required.includes('text_type'))
+   assert.deepEqual(schema.properties.score, {
+    type: ['integer', 'null'], minimum: 0, maximum: 100,
+   })
+   assert.equal(request.contents[0].parts.at(-1).inlineData.mimeType, audio.mimeType)
+   assert.equal(request.contents[0].parts.at(-2).inlineData.mimeType, 'image/jpeg')
+   const oral = await analyzeAudioResponse({ mode:'oral_response', screenshotUrl:null, promptText:photo.promptText,
+    audioBytes:audio.bytes, audioMimeType:audio.mimeType })
+   assert.equal(oral.score, expected)
+   assert.equal(oral.translations.en.score, expected)
+   if (audio_evidence === 'unintelligible_speech' || audio_evidence === 'no_speech') assert.equal(oral.transcript, '')
+  }
+  await assert.rejects(analyzeFileResponse({ ...photo, files:[...photo.files, ...photo.files], caption:{ text:null, audio } }), /paired with one photo/)
+  payload = { verdict: 'correct', score: 1 }
+  assert.equal((await analyzeFileResponse(photo)).score, 1)
+ } finally {
+  globalThis.fetch = savedFetch; globalThis.Deno = savedDeno
+ }
+})
+
+test('oral responses use the same task-level OPI observations across teaching tracks', async () => {
  const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
  globalThis.Deno = { env: { get: name => name === 'GEMINI_API_KEY' ? 'unit-test-key' : undefined } }
  let request
@@ -87,7 +134,7 @@ test('Mandarin oral responses use task-level OPI-informed observations in both f
  }
  const audio = { promptText:'用兩句話說明你怎麼去學校。', screenshotUrl:null, audioBytes:new Uint8Array([1,2]), audioMimeType:'audio/wav' }
  try {
-  for (const feedbackSettings of [tw, cn]) {
+  for (const feedbackSettings of [tw, cn, ...['guoyu', 'en', 'ja', 'ko', 'fr', 'es', 'de', 'vi'].map(teaching_language => ({ teaching_language })), undefined]) {
    await analyzeAudioResponse({ ...audio, mode:'oral_response', feedbackSettings })
    const prompt = request.systemInstruction.parts[0].text
    const schema = request.generationConfig.responseFormat.text.schema
@@ -96,14 +143,76 @@ test('Mandarin oral responses use task-level OPI-informed observations in both f
    assert.ok(schema.required.includes('text_type'))
    assert.ok(schema.properties.translations.properties.en.required.includes('text_type'))
   }
-  for (const [mode, feedbackSettings] of [['pronunciation',tw], ['oral_response',{ teaching_language:'guoyu' }], ['oral_response',{ teaching_language:'en' }]]) {
-   await analyzeAudioResponse({ ...audio, mode, feedbackSettings })
+  for (const feedbackSettings of [tw, { teaching_language:'en' }, { teaching_language:'ja' }]) {
+   await analyzeAudioResponse({ ...audio, mode:'pronunciation', feedbackSettings })
    assert.doesNotMatch(request.systemInstruction.parts[0].text, /語篇型態/)
    assert.equal(request.generationConfig.responseFormat.text.schema.properties.text_type, undefined)
   }
  } finally {
   globalThis.fetch = savedFetch
   globalThis.Deno = savedDeno
+ }
+})
+
+test('teacher regrading keeps a spoken description with the selected photo only', async () => {
+ const savedFetch = globalThis.fetch, savedDeno = globalThis.Deno
+ const sessionId = crypto.randomUUID(), questionId = crypto.randomUUID(), responseId = crypto.randomUUID()
+ const file = { id: responseId, session_id: sessionId, question_id: questionId, participant_id: crypto.randomUUID(),
+  mime_type: 'image/jpeg', name: 'photo.jpg', storage_path: 'photo.jpg', caption: null, caption_audio_path: 'caption.wav' }
+ let handler, stored, answer, request
+ const storage = []
+ globalThis.Deno = { serve: callback => { handler = callback }, env: { get: name => ({
+  GEMINI_API_KEY: 'unit-test-key', SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'unit-test-role',
+ })[name] } }
+ globalThis.fetch = async (resource, options) => {
+  const url = new URL(resource)
+  if (url.hostname !== 'example.supabase.co') {
+   request = JSON.parse(options.body)
+   return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+    audio_evidence: 'clear', performance_band: 'meets_expectations', score: 91, transcript: '昨天是冬至。', text_type: '單句',
+   }) }] } }] })
+  }
+  const table = url.pathname.split('/').at(-1)
+  if (url.pathname.startsWith('/storage/')) {
+   storage.push(table)
+   return new Response(table)
+  }
+  if (table === 'presenter_session_keys') return Response.json({ session_id: sessionId })
+  if (table === 'sessions') return Response.json(tw)
+  if (table === 'questions') return Response.json({ prompt_text: '介紹你拍的照片。', wants_caption: true })
+  if (table === 'answers') {
+   answer = JSON.parse(options.body)
+   return new Response(null, { status: 204 })
+  }
+  if (table === 'file_responses') {
+   if (options?.method === 'PATCH') {
+    assert.equal(url.searchParams.get('id'), `in.(${responseId})`)
+    assert.equal(url.searchParams.get('caption_audio_path'), 'eq.caption.wav')
+    const update = JSON.parse(options.body)
+    if (update.analysis_status === 'success') stored = update.analysis_json
+    return Response.json([{ ...file, ...update }])
+   }
+   assert.equal(url.searchParams.get('id'), `eq.${responseId}`)
+   return Response.json(file)
+  }
+  throw new Error('Unexpected request ' + url.pathname)
+ }
+ try {
+  await import('../supabase/functions/presenter-action/index.ts')
+  const response = await handler(new Request('https://example.supabase.co/functions/v1/presenter-action', {
+   method: 'POST', headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ action: 'analyze_file_response', sessionId, responseId, presenterToken: 'fixture' }),
+  }))
+  const body = await response.json()
+  assert.equal(body.response.analysis_status, 'success', JSON.stringify(body))
+  assert.equal(body.response.caption_audio_path, undefined)
+  assert.deepEqual(storage, ['photo.jpg', 'caption.wav'])
+  assert.deepEqual(request.contents[0].parts.filter(part => part.inlineData).map(part => atob(part.inlineData.data)), storage)
+  assert.equal(stored.score, 91)
+  assert.equal(stored.oral_feedback.zh_tw.text_type, '單句')
+  assert.deepEqual(answer, { is_correct: null })
+ } finally {
+  globalThis.fetch = savedFetch; globalThis.Deno = savedDeno
  }
 })
 

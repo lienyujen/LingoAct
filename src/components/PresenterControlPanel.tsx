@@ -44,6 +44,7 @@ type Props = {
   onOpenPhotoTask: () => void
   onOpenTextDispatch: () => void
   onOpenFileTransfer: () => void
+  onOpenCustomQuiz?: () => void
   onOpenReading: () => void
   // Only on the desktop app, where there is a screen to capture.
   onCaptureReading?: () => void
@@ -86,6 +87,7 @@ export function PresenterControlPanel({
   onOpenTextDispatch,
   onOpenFileTransfer,
   onOpenReading,
+  onOpenCustomQuiz,
   onCaptureReading,
   onOpenRoster,
   onOpenWordCloud,
@@ -114,6 +116,7 @@ export function PresenterControlPanel({
     sentenceWall: onOpenSentenceWall,
     writingCoach: onCaptureWriting,
     drawing: onCaptureDrawing,
+    customQuiz: onOpenCustomQuiz,
     // 截圖 is the door a teacher reaches for with a textbook page already on
     // screen, which is most of the time; pasting is the other door.
     reading: onCaptureReading || onOpenReading,

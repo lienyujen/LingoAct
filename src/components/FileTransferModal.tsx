@@ -2,15 +2,15 @@ import { GroupDispatchPicker, type GroupDispatchRoster } from './GroupDispatchPi
 import { OriginalPromptOption } from './OriginalPromptOption'
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { DragEvent } from 'react'
 import { CircleNotch, DownloadSimple, FileArrowUp, PaperPlaneTilt, Share, Sparkle, Square, Trash, UploadSimple, X } from '@phosphor-icons/react'
 import { downloadHref } from '../lib/fileLinks'
-import { isAnalyzableFile, quizSettingsFrom } from '../lib/customQuiz'
-import { CustomQuizFields } from './CustomQuizFields'
-import type { CustomQuizSettings } from '../lib/customQuiz'
-import type { FileResponse, Question, QuizRequestedType, SharedFile } from '../types'
-import { usePresenterText } from '../lib/presenterI18n'
+import { isAnalyzableFile } from '../lib/customQuiz'
+import type { FileResponse, Question, SharedFile } from '../types'
+import { handoffText } from '../lib/handoffText'
+import { usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
+import { classroomMessage } from '../lib/classroomMessages'
+import { OralTaskFeedback } from './OralTaskFeedback'
 import type { PresenterMessageKey } from '../lib/presenterI18n'
 
 type Tab = 'share' | 'collect'
@@ -19,6 +19,7 @@ type Props = {
   groupRoster?: GroupDispatchRoster
   busy: boolean
   sharedFiles: SharedFile[]
+  onSetSharedFileDownload: (fileId: string, downloadable: boolean) => Promise<void>
   collectQuestion: Question | null
   fileResponses: FileResponse[]
   fileBusyId: string
@@ -29,8 +30,7 @@ type Props = {
   onStopCollect: () => Promise<void>
   onRefreshResponses: () => Promise<void>
   onAnalyzeResponse: (responseId: string) => Promise<void>
-  onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) => Promise<void>
-  initialQuizSettings?: CustomQuizSettings | null
+  onOpenFileQuiz: (fileId: string) => void
 }
 
 function formatSize(bytes: number) {
@@ -61,6 +61,7 @@ const verdictLabels: Record<string, PresenterMessageKey> = {
 export function FileTransferModal({
   busy,
   sharedFiles,
+  onSetSharedFileDownload,
   collectQuestion,
   fileResponses,
   fileBusyId,
@@ -72,10 +73,10 @@ export function FileTransferModal({
   onStopCollect,
   onRefreshResponses,
   onAnalyzeResponse,
-  onCreateFileQuiz,
-  initialQuizSettings,
+  onOpenFileQuiz,
 }: Props) {
   const t = usePresenterText()
+  const locale = usePresenterLocale()
   const [tab, setTab] = useState<Tab>('share')
   const [dragging, setDragging] = useState(false)
   const [prompt, setPrompt] = useState('')
@@ -85,15 +86,8 @@ export function FileTransferModal({
   const [expanded, setExpanded] = useState<string>('')
   const inputRef = useRef<HTMLInputElement>(null)
   const [collectionTargets, setCollectionTargets] = useState<string[]>()
-  const [quizTargets, setQuizTargets] = useState<string[]>()
-  const [quizFile, setQuizFile] = useState<SharedFile | null>(null)
-  const [quizCount, setQuizCount] = useState('auto')
-  const [quizType, setQuizType] = useState<QuizRequestedType>('random')
-  const [quizCoaching, setQuizCoaching] = useState(false)
-  const [quizDirection, setQuizDirection] = useState('')
 
   useEffect(() => { if (tab !== 'collect') setCollectionTargets(undefined) }, [tab])
-  useEffect(() => { if (!quizFile) setQuizTargets(undefined) }, [quizFile])
   const collecting = collectQuestion?.status === 'active'
 
   useEffect(() => {
@@ -186,6 +180,7 @@ export function FileTransferModal({
               <ul className="file-list">
                 {sharedFiles.map((file) => (
                   <li key={file.id}>
+                    <label className="file-download-setting"><input type="checkbox" checked={file.downloadable === true} disabled={busy} onChange={event => { const value = event.target.checked; void guard(() => onSetSharedFileDownload(file.id, value)) }} />{handoffText(locale, 'downloadAllowed')}</label>
                     <div className="file-list-meta">
                       <strong>{file.name}</strong>
                       <span className="muted">{formatSize(file.file_size)}</span>
@@ -211,13 +206,7 @@ export function FileTransferModal({
                           className="ghost-button"
                           disabled={busy}
                           type="button"
-                          onClick={() => {
-                            setQuizFile(file)
-                            setQuizCount(initialQuizSettings?.requestedCount == null ? 'auto' : String(initialQuizSettings.requestedCount))
-                            setQuizType(initialQuizSettings?.requestedType || 'random')
-                            setQuizCoaching(initialQuizSettings?.coaching === true)
-                            setQuizDirection(initialQuizSettings?.direction || '')
-                          }}
+                          onClick={() => onOpenFileQuiz(file.id)}
                         >
                           <Sparkle size={15} />{t('typeCustomQuiz')}
                         </button>
@@ -283,7 +272,7 @@ export function FileTransferModal({
                                 </span>
                               )}
                               {typeof response.analysis_json?.score === 'number' && (
-                                <span className="upload-score">{t('points', { n: response.analysis_json.score })}</span>
+                                <span className="upload-score">{response.analysis_json.oral_feedback && `${classroomMessage(locale, 'oralClassroomScore')} · `}{t('points', { n: response.analysis_json.score })}</span>
                               )}
                               {!response.analysis_json?.verdict && (
                                 <span className={`file-analysis-status is-${response.analysis_status}`}>
@@ -298,7 +287,7 @@ export function FileTransferModal({
                                 <DownloadSimple size={15} />{t('download')}
                               </a>
                             )}
-                            {response.analysis_status !== 'unsupported' && (
+                            {response.analysis_status !== 'unsupported' && (!collectQuestion.wants_caption || response.caption?.trim() || response.caption_audio_duration_ms || response.caption_audio_url) && (
                               <button
                                 disabled={busy || fileBusyId === response.id || response.analysis_status === 'analyzing'}
                                 type="button"
@@ -318,12 +307,17 @@ export function FileTransferModal({
                             )}
                           </div>
                         </div>
+                        {(response.caption || response.caption_audio_url) && <div className="photo-caption-review">
+                          {response.caption && <p>{response.caption}</p>}
+                          {response.caption_audio_url && <audio controls preload="metadata" src={response.caption_audio_url} />}
+                        </div>}
                         {response.error_message && response.analysis_status !== 'success' && (
                           <p className="muted file-analysis-error">{response.error_message}</p>
                         )}
                         {expanded === response.id && response.analysis_json && (
                           <div className="file-analysis-detail">
                             <p>{response.analysis_json.summary_zh_tw}</p>
+                            {response.analysis_json.oral_feedback && <OralTaskFeedback analysis={response.analysis_json.oral_feedback.zh_tw} locale={locale} />}
                             {response.analysis_json.strengths_zh_tw.length > 0 && (
                               <>
                                 <h4>{t('didWell')}</h4>
@@ -348,47 +342,6 @@ export function FileTransferModal({
         )}
       </section>
 
-      {quizFile && createPortal(
-        <div className="modal-backdrop is-nested" role="presentation">
-          <form
-            aria-labelledby="file-quiz-title"
-            aria-modal="true"
-            className="modal question-editor-modal"
-            role="dialog"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const direction = quizDirection.trim()
-              if (!direction || quizTargets?.length === 0) return
-              const file = quizFile
-              setQuizFile(null)
-              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction, quizCoaching), quizTargets))
-            }}
-          >
-            <h2 id="file-quiz-title">{t('typeCustomQuiz')}</h2>
-            <p className="muted">{t('fileQuizSub', { name: quizFile.name })}</p>
-            {groupRoster && <GroupDispatchPicker roster={groupRoster} onChange={setQuizTargets} />}
-            <CustomQuizFields
-              coaching={quizCoaching}
-              count={quizCount}
-              direction={quizDirection}
-              quizType={quizType}
-              onCoachingChange={setQuizCoaching}
-              onCountChange={setQuizCount}
-              onDirectionChange={setQuizDirection}
-              onTypeChange={setQuizType}
-            />
-            <div className="modal-actions">
-              <button className="ghost-button" type="button" onClick={() => setQuizFile(null)}>
-                <X size={17} />{t('cancel')}
-              </button>
-              <button disabled={busy || !quizDirection.trim()} type="submit">
-                <Sparkle size={17} />{t('generateAndSend')}
-              </button>
-            </div>
-          </form>
-        </div>,
-        document.body,
-      )}
     </div>
   )
 }

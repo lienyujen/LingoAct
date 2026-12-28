@@ -1,7 +1,7 @@
 import { classroomMessage } from '../lib/classroomMessages'
-import type { AudioAnalysis } from '../types'
+import type { OralTaskObservations } from '../types'
 
-export function MandarinOralFeedback({ analysis, locale }: { analysis: AudioAnalysis; locale: string }) {
+export function OralTaskFeedback({ analysis, locale }: { analysis: OralTaskObservations; locale: string }) {
   return (
     <>
       <div className="audio-analysis-grid">

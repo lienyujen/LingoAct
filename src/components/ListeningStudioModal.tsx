@@ -1,3 +1,4 @@
+import { handoffText } from '../lib/handoffText'
 import { MAX_RECORDING_SECONDS } from '../../supabase/functions/_shared/recording-limits'
 import { accentChoices, speechAccent } from '../lib/speechAccent'
 import { uiText } from '../lib/uiText'
@@ -16,7 +17,7 @@ import {
 } from '../lib/listening'
 import type { ListeningAccent, SpeakerGender } from '../lib/listening'
 import type { ListeningKind, PresenterListeningClip, Question } from '../types'
-import { usePresenterText } from '../lib/presenterI18n'
+import { usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
 import type { PresenterMessageKey } from '../lib/presenterI18n'
 
 type Props = {
@@ -169,6 +170,7 @@ export function ListeningStudioModal({
   onDispatched,
 }: Props) {
   const t = usePresenterText()
+  const locale = usePresenterLocale()
   const ACCENTS = accentChoices(levelFramework === 'hsk' ? 'zh-cn' : teachingLanguage)
   const nextAccent = (current: ListeningAccent) => ACCENTS[(ACCENTS.findIndex(choice => choice.value === current) + 1) % ACCENTS.length].value
   const [source, setSource] = useState<'screenshot' | 'text'>('screenshot')
@@ -190,6 +192,7 @@ export function ListeningStudioModal({
   const [replayLimit, setReplayLimit] = useState<number | null>(null)
   // Only the read-aloud dispatch uses these: a listening item is paced by its
   // own audio, and a quiz runs through the attempt flow.
+  const [audioAiGrading, setAudioAiGrading] = useState(true)
   const [prepareSeconds, setPrepareSeconds] = useState<number | null>(null)
   const [answerSeconds, setAnswerSeconds] = useState<number | null>(null)
   const [busy, setBusy] = useState('')
@@ -460,6 +463,7 @@ export function ListeningStudioModal({
           replayLimit: target === 'read_aloud' ? null : replayLimit,
           promptText: '',
           mode: target,
+          audioAiGrading: target === 'read_aloud' ? audioAiGrading : undefined,
           prepareSeconds: target === 'read_aloud' ? prepareSeconds : null,
           answerSeconds: target === 'read_aloud' ? answerSeconds : null,
           screenshotId: source === 'screenshot' && includeScreenshot ? screenshotId : null,
@@ -687,6 +691,7 @@ export function ListeningStudioModal({
 
               {clip && (
                 <div className="ls-timing">
+                  <label className="multi-select-setting"><input type="checkbox" checked={audioAiGrading} onChange={event => setAudioAiGrading(event.target.checked)} />{handoffText(locale, 'autoAudio')}</label>
                   <TimingRow label={t('prepareTime')} offLabel={t('noPrepare')} presets={[null, 10, 20, 30]} value={prepareSeconds} onChange={setPrepareSeconds} />
                   <TimingRow label={t('readAloudTime')} offLabel={t('noTimeLimit')} presets={[null, 30, 60, 90, 180, MAX_RECORDING_SECONDS]} value={answerSeconds} onChange={setAnswerSeconds} />
                   <p className="ls-note">{t('listeningTimingNote')}</p>

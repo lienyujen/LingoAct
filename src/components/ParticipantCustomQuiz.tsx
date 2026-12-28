@@ -42,6 +42,7 @@ const COACH_ROUNDS = 3
 
 export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRetry, onSubmit, onAskCoach, strokeCredentials, levelCode, assessmentDeadline = null, assessmentClosed = false }: Props) {
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
+  const [multipleAnswers, setMultipleAnswers] = useState<Record<string, string[]>>({})
   const [choiceAnswers, setChoiceAnswers] = useState<Record<string, string>>({})
   // Seeded from the shuffled fragments the server sent, so an untouched item is
   // still a submittable (probably wrong) answer rather than a blocked form.
@@ -67,8 +68,8 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
   const firstDraft = draftItem ? data.coachTurns?.find((turn) => turn.item_id === draftItem.id && turn.round === 1)?.draft : undefined
   const currentDraft = draftItem ? textAnswers[draftItem.id]?.trim() || firstDraft || '' : ''
   const writtenAssessment = isWrittenAssessment(data.quiz)
-  const secondsLeft = useSecondsLeft(writtenAssessment ? assessmentDeadline : null)
-  const acceptingAnswers = !writtenAssessment || (!assessmentClosed && secondsLeft !== 0)
+  const secondsLeft = useSecondsLeft(assessmentDeadline)
+  const acceptingAnswers = !assessmentClosed && secondsLeft !== 0
   const pictureWriting = data.quiz.requested_type === 'picture_writing'
   const writing = data.quiz.graded === false && !pictureWriting && !data.quiz.interaction_mode
   const coaching = writing && data.quiz.coaching === true
@@ -90,7 +91,7 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
   }, [data.quiz.id])
 
   const complete = useMemo(() => data.items.every((item) => {
-    if (item.type === 'multiple_choice') return Boolean(choiceAnswers[item.id])
+    if (item.type === 'multiple_choice') return item.allow_multiple ? Boolean(multipleAnswers[item.id]?.length) : Boolean(choiceAnswers[item.id])
     if (item.type === 'ordering') return (orderAnswers[item.id] || (item.sentence_mode ? [] : item.options)).length === item.options.length && (!pictureWriting || item.options.every((value) => Boolean(panelTexts[`${item.id}:${value}`]?.trim())))
     // Every left-hand item needs a choice; a half-finished 配對 is not an answer.
     if (item.type === 'matching') {
@@ -100,13 +101,13 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
     if (initialParagraphs) return Boolean(paragraphDraft.trim())
     return Boolean(textAnswers[item.id]?.trim() || (item.id === draftItem?.id && firstDraft))
   }) && (!composing || Boolean(composition.trim() || currentDraft)) && (!readWrite || quotes.length === quoteCount),
-  [choiceAnswers, composing, composition, currentDraft, data.items, draftItem, firstDraft, matchAnswers, orderAnswers, panelTexts, paragraphDraft, initialParagraphs, pictureWriting, quoteCount, quotes, readWrite, textAnswers])
+  [choiceAnswers, composing, composition, currentDraft, data.items, draftItem, firstDraft, matchAnswers, multipleAnswers, orderAnswers, panelTexts, paragraphDraft, initialParagraphs, pictureWriting, quoteCount, quotes, readWrite, textAnswers])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!complete || busy || !acceptingAnswers) return
     await onSubmit(data.items.map((item) => {
-      if (item.type === 'multiple_choice') return { itemId: item.id, answerValues: [choiceAnswers[item.id]] }
+      if (item.type === 'multiple_choice') return { itemId: item.id, answerValues: item.allow_multiple ? multipleAnswers[item.id] || [] : [choiceAnswers[item.id]] }
       // The sequence itself is the answer, so it travels as ordered values.
       if (item.type === 'ordering') {
         const order = orderAnswers[item.id] || item.options
@@ -230,8 +231,8 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
         : usesAiGrading
           ? participantText(locale, 'quizHintAi')
           : participantText(locale, 'quizHintKey')}</p>}
-      {writtenAssessment && assessmentClosed && <p className="muted">{participantText(locale, 'questionEnded')}</p>}
-      {writtenAssessment && !assessmentClosed && secondsLeft !== null && (
+      {assessmentClosed && <p className="muted">{participantText(locale, 'questionEnded')}</p>}
+      {!assessmentClosed && secondsLeft !== null && (
         <p className={secondsLeft === 0 ? 'answer-countdown spent' : 'answer-countdown'} aria-live="off">
           <span>{participantText(locale, secondsLeft === 0 ? 'answerClosed' : 'answerTimeLeft')}</span>
           {secondsLeft > 0 && <strong>{secondsLeft}</strong>}
@@ -262,8 +263,16 @@ export function ParticipantCustomQuiz({ data, busy, adaptedPrompt, locale, onRet
               ) : item.type === 'multiple_choice' ? (
                 <div className="quiz-choice-list">
                   {item.options.map((option, optionIndex) => (
-                    <label className={choiceAnswers[item.id] === option ? 'selected' : ''} key={option}>
-                      <input checked={choiceAnswers[item.id] === option} name={item.id} type="radio" value={option} onChange={() => setChoiceAnswers((current) => ({ ...current, [item.id]: option }))} />
+                    <label className={(item.allow_multiple ? multipleAnswers[item.id]?.includes(option) : choiceAnswers[item.id] === option) ? 'selected' : ''} key={option}>
+                      <input checked={item.allow_multiple ? Boolean(multipleAnswers[item.id]?.includes(option)) : choiceAnswers[item.id] === option}
+                        name={item.id} type={item.allow_multiple ? 'checkbox' : 'radio'} value={option} onChange={event => {
+                          if (!item.allow_multiple) { setChoiceAnswers(current => ({ ...current, [item.id]: option })); return }
+                          const checked = event.target.checked
+                          setMultipleAnswers(current => {
+                            const choices = current[item.id] || []
+                            return { ...current, [item.id]: checked ? [...choices, option] : choices.filter(value => value !== option) }
+                          })
+                        }} />
                       <span>{options[optionIndex]}</span>
                     </label>
                   ))}

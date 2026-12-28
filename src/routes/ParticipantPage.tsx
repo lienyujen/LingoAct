@@ -1,3 +1,4 @@
+import { ParticipantSurvey } from '../components/ParticipantSurvey'
 import { groupText } from '../lib/groupText'
 import { ParticipantGroupChoice } from '../components/ParticipantGroupChoice'
 import type { ClassroomGroupState } from '../types'
@@ -27,6 +28,7 @@ import { ReadingPassageView } from '../components/ReadingPassageView'
 import type { ReadingPassage as ReadingPassageRow } from '../types'
 import { ParticipantQuestionHistory } from '../components/ParticipantQuestionHistory'
 import { ParticipantCustomQuiz } from '../components/ParticipantCustomQuiz'
+import { ParticipantOriginalExam } from '../components/ParticipantOriginalExam'
 import { ParticipantTeachingContext } from '../components/ParticipantTeachingContext'
 import { participantQuizPayload } from '../lib/participantQuizPayload'
 import { ParticipantFlashcards } from '../components/ParticipantFlashcards'
@@ -74,6 +76,7 @@ async function participantFunctionMessage(error: unknown, fallback: string) {
 export function ParticipantPage() {
   const { sessionId = '' } = useParams()
   const participantId = localStorage.getItem(`lingoact_participant_${sessionId}`)
+  const [realtimeReady, setRealtimeReady] = useState(false)
   const participantToken = localStorage.getItem(`lingoact_participant_token_${sessionId}`)
   const [messageSubmission] = useState(createMessageSubmission)
   const [messageBusy, setMessageBusy] = useState(false)
@@ -220,11 +223,29 @@ export function ParticipantPage() {
   const localeRef = useRef(locale)
   localeRef.current = locale
 
+  const replaceParticipant = useCallback((id: string) => {
+    if (!/^[a-f\d-]{36}$/i.test(id) || id === participantId) return
+    localStorage.setItem(`lingoact_participant_${sessionId}`, id)
+    window.location.reload()
+  }, [participantId, sessionId])
+
+  useEffect(() => {
+    if (!participantId || !participantToken || (participant?.device_count ?? 1) > 1) return
+    if (!participant?.identity_separated) return
+    let active = true
+    void requireSupabase().functions.invoke('participant-action', {
+      body: { action: 'sync_device_identity', sessionId, participantId, participantToken },
+    }).then(({ data }) => {
+      if (active && typeof data?.replacementParticipantId === 'string') replaceParticipant(data.replacementParticipantId)
+    })
+    return () => { active = false }
+  }, [participant?.device_count, participant?.identity_separated, participantId, participantToken, replaceParticipant, sessionId])
+
   // Presence in the channel is live-only; this is what the report reads later.
   useEffect(() => {
     if (session?.status !== 'active' || !participant?.id || !participantToken) return
-    return trackParticipantPresence({ sessionId, participantId: participant.id, participantToken, locale: () => localeRef.current })
-  }, [participant?.id, participantToken, session?.status, sessionId])
+    return trackParticipantPresence({ sessionId, participantId: participant.id, participantToken, locale: () => localeRef.current, onIdentityChange: replaceParticipant })
+  }, [participant?.id, participantToken, replaceParticipant, session?.status, sessionId])
   const localizedSummary = sessionSummary?.translations?.[contentLocaleKey(locale)] || sessionSummary
   const participantName = participant?.name || localStorage.getItem(`lingoact_name_${sessionId}`) || ''
 
@@ -242,7 +263,7 @@ export function ParticipantPage() {
     const cache = readCache.current
     cache.scope(JSON.stringify([sessionId, participantId, locale]))
     const read = cache.read.bind(cache)
-    const [{ data: sessionData, error: sessionError }, { data: participantData }, { data: exitTicketData }, { data: sharedContentData }, { data: buzzerData }, { data: allQuestions }, { data: allAnswers }] = await Promise.all([
+    const [{ data: sessionData, error: sessionError }, { data: participantData, error: participantError }, { data: exitTicketData, error: exitTicketError }, { data: sharedContentData, error: sharedContentError }, { data: buzzerData, error: buzzerError }, { data: allQuestions, error: questionError }, { data: allAnswers, error: answerError }] = await Promise.all([
       read('sessions', () => supabase.from('sessions').select('*').eq('id', sessionId).maybeSingle(), 15000),
       read('participants', () => supabase.from('participants').select('*').eq('id', participantId).single(), 30000),
       read('exit_tickets', () => supabase.from('exit_tickets').select('*').eq('session_id', sessionId).eq('participant_id', participantId).maybeSingle(), 60000),
@@ -257,15 +278,16 @@ export function ParticipantPage() {
       markSessionGone()
       return
     }
+    if (questionError || answerError) return
     const visibleQuestions = ((allQuestions || []) as Question[]).filter(item => !item.target_participant_ids || item.target_participant_ids.includes(participantId))
     const nextSession = sessionData as Session | null
     setSession(nextSession)
 
     setSessionChecked(true)
-    setExitTicket((exitTicketData as ExitTicket | null) || null)
-    setSharedContents((sharedContentData || []) as SharedContent[])
-    setBuzzerEvent((buzzerData as BuzzerSessionEvent | null) || null)
-    if (!handMutation.current && participantRevision.current.accepts(participantReadRevision)) setParticipant(participantData as Participant | null)
+    if (!exitTicketError) setExitTicket((exitTicketData as ExitTicket | null) || null)
+    if (!sharedContentError) setSharedContents((sharedContentData || []) as SharedContent[])
+    if (!buzzerError) setBuzzerEvent((buzzerData as BuzzerSessionEvent | null) || null)
+    if (!participantError && !handMutation.current && participantRevision.current.accepts(participantReadRevision)) setParticipant(participantData as Participant | null)
     let activeQuestion: Question | null = null
     if (nextSession?.current_question_id) {
       const cachedQuestion = visibleQuestions.find(item => item.id === nextSession.current_question_id)
@@ -289,7 +311,7 @@ export function ParticipantPage() {
       }
 
       if (nextQuestion && ['pronunciation', 'oral_response'].includes(nextQuestion.type) && participantToken) {
-        const { data: recordingData } = await supabase.functions.invoke('participant-action', {
+        const { data: recordingData, error: recordingError } = await supabase.functions.invoke('participant-action', {
           body: {
             action: 'get_recording_result',
             sessionId,
@@ -300,7 +322,9 @@ export function ParticipantPage() {
           },
         })
         if (requestId !== loadSequence.current) return
-        setAudioResponse((recordingData?.response as AudioResponse | null) || null)
+        setAudioResponse(previous => recordingError
+          ? previous?.question_id === nextQuestion.id ? previous : null
+          : (recordingData?.response as AudioResponse | null) || null)
       } else {
         setAudioResponse(null)
       }
@@ -523,7 +547,8 @@ export function ParticipantPage() {
     return () => window.clearTimeout(timer)
   }, [loadAll, pageVisible])
 
-  const quizWaiting = audioResponse?.analysis_status === 'pending' || audioResponse?.translation_status === 'pending' || quizData?.attempt?.status === 'grading'
+  const quizWaiting = audioResponse?.analysis_status === 'pending' || audioResponse?.translation_status === 'pending' ||
+    quizData?.attempt?.status === 'grading' || quizData?.translation_status === 'pending'
     || question?.type === 'custom_quiz' && !quizData && !quizLoadError
   useEffect(() => {
     if (!liveSessionId || !quizWaiting) return
@@ -628,9 +653,13 @@ export function ParticipantPage() {
           }
         }
       })
-      .subscribe(status => { if (status === 'SUBSCRIBED') reconnect.subscribed() })
+      .subscribe(status => {
+        setRealtimeReady(status === 'SUBSCRIBED')
+        if (status === 'SUBSCRIBED') reconnect.subscribed()
+      })
 
     return () => {
+      setRealtimeReady(false)
       reconnect.stop()
       supabase.removeChannel(channel)
     }
@@ -652,7 +681,7 @@ export function ParticipantPage() {
     return () => { void supabase.removeChannel(channel) }
   }, [markSessionGone, pageVisible, participantId, scheduleLoad, sessionId])
   useEffect(() => {
-    if (!sessionId || !participantId || (sessionChecked && !session)) return
+    if (!sessionId || !participantId || (sessionChecked && !session?.status)) return
     const check = async () => {
       if (document.visibilityState === 'hidden' || navigator.onLine === false) return
       const { data, error } = await requireSupabase().from('sessions')
@@ -666,11 +695,17 @@ export function ParticipantPage() {
       const current = latestSession.current
       if (!current || Object.entries(data).some(([key, value]) => current[key as keyof Session] !== value)) { readCache.current.invalidate('sessions', 'questions', 'quizzes'); scheduleLoad() }
     }
-    const timer = window.setInterval(() => void check(), 20_000 + Math.random() * 10_000)
-    const visible = () => { void check() }
+    let active = true
+    let timer: number
+    const schedule = () => {
+      const delay = realtimeReady && broadcastSync ? 75_000 + Math.random() * 30_000 : 20_000 + Math.random() * 10_000
+      timer = window.setTimeout(() => { void check().finally(() => { if (active) schedule() }) }, delay)
+    }
+    const visible = () => { if (document.visibilityState === 'visible') void check() }
+    schedule()
     document.addEventListener('visibilitychange', visible)
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
-  }, [markSessionGone, participantId, session?.status, sessionChecked, sessionId, scheduleLoad])
+    return () => { active = false; window.clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
+  }, [broadcastSync, markSessionGone, participantId, realtimeReady, session?.status, sessionChecked, sessionId, scheduleLoad])
 
   useEffect(() => {
     if (session?.status !== 'ended') return
@@ -726,11 +761,13 @@ export function ParticipantPage() {
     try {
       setMessageBusy(true)
       const sent = await messageSubmission(content, async id => {
-        const { error } = await requireSupabase().from('messages').insert({
+        const insert = requireSupabase().from('messages').insert({
           id, session_id: sessionId, participant_id: participant.id,
           participant_name: participant.name, content,
           anonymous_at_display: session?.anonymous_enabled ?? true,
         })
+        if (participantToken) insert.setHeader('x-lingoact-participant-token', participantToken)
+        const { error } = await insert
         // A lost acknowledgement followed by the same ID is already delivered.
         if (error && error.code !== '23505') throw error
       })
@@ -757,7 +794,7 @@ export function ParticipantPage() {
           answer_values: isShortAnswer ? null : answerValues,
           answer_text: isShortAnswer ? singleValue : null,
         })
-      if (question.target_participant_ids && participantToken) insert.setHeader('x-lingoact-participant-token', participantToken)
+      if (participantToken) insert.setHeader('x-lingoact-participant-token', participantToken)
       const { data, error: insertError } = await insert.select('*').single()
       if (insertError) throw insertError
       readCache.current.invalidate('answers')
@@ -1282,7 +1319,11 @@ export function ParticipantPage() {
           one this student is reading, because the board heading is translated
           and a stored title is not. */}
       {question?.teaching_mode === 'pair' || question?.teaching_mode === 'reading_evidence' || question?.type === 'board' ? null : question?.type === 'custom_quiz' ? (quizData?.quiz?.question_id === question.id ? (
-        quizData.quiz.requested_type === 'flashcard'
+        quizData.quiz.original_exam
+          ? <ParticipantOriginalExam key={`${question.id}:${participantId}`} data={quizData} locale={locale} draftOwner={participantId} busy={quizBusy} deadline={answerDeadline(question)} closed={question.status !== 'active'} onSubmit={submitCustomQuiz} />
+          : typeof quizData.quiz.survey_description === 'string'
+          ? <ParticipantSurvey key={question.id} data={quizData} busy={quizBusy} locale={locale} closed={question.status !== 'active'} deadline={answerDeadline(question)} onSubmit={responses => submitCustomQuiz(responses, '')} />
+          : quizData.quiz.requested_type === 'flashcard'
           ? <ParticipantFlashcards strokePractice={flashcardStrokePractice} learningCredentials={participantId && participantToken ? { sessionId, participantId, participantToken } : undefined} key={question.id} active={question.status === 'active'} cardFontUrl={question?.card_font_url} data={quizData} locale={locale} onTry={submitFlashcardTry} />
           : <ParticipantCustomQuiz adaptedPrompt={quizData.quiz.interaction_mode && quizData.items.length === 1 ? question.translations?.adapted?.prompt_text : undefined} levelCode={session?.level_code} assessmentDeadline={answerDeadline(question)} assessmentClosed={question.status !== 'active'} strokeCredentials={strokePractice && participantId && participantToken ? { sessionId, participantId, participantToken } : undefined} key={question.id} data={quizData} busy={quizBusy} locale={locale} onAskCoach={askWritingCoach} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
       ) : (

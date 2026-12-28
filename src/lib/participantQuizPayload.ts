@@ -1,4 +1,5 @@
 import type { ParticipantQuizData } from '../types'
+import { validateOriginalExam } from '../../supabase/functions/_shared/original-exam.ts'
 
 const itemTypes = new Set(['multiple_choice', 'fill_blank', 'short_answer', 'ordering', 'matching'])
 const strings = (value: unknown) => Array.isArray(value) && value.every(entry => typeof entry === 'string')
@@ -15,6 +16,7 @@ export function participantQuizPayload(value: unknown, questionId: string): Part
   if (data.items.some(item => !item || typeof item !== 'object'
     || typeof item.id !== 'string' || typeof item.prompt_text !== 'string' || !itemTypes.has(item.type)
     || !strings(item.options) || (item.pair_prompts != null && !strings(item.pair_prompts)))) return null
+  if (data.quiz.original_exam && !validateOriginalExam(data.quiz.original_exam, data.items.length)) return null
   if (data.answers.some(answer => !answer || typeof answer !== 'object'
     || typeof answer.item_id !== 'string'
     || (answer.answer_text != null && typeof answer.answer_text !== 'string')

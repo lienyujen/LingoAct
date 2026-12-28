@@ -118,6 +118,7 @@ body {
 }
 
 .desktop-window-actions button:hover {
+  color: var(--text);
   background: var(--track);
 }
 
@@ -159,10 +160,11 @@ button svg,
   stroke-width: 2;
 }
 
-button:hover,
+button:where(:not(:disabled)):hover,
 .primary-link:hover,
 .file-button:hover {
   background: var(--primary-dark);
+  color: #fff;
 }
 
 button:active,
@@ -631,11 +633,18 @@ h2 {
   line-height: 1.5;
 }
 
-.workspace-next {
-  position: sticky;
-  bottom: 4px;
-  z-index: 4;
-  width: 100%;
+.workspace-footer {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-footer .workspace-next {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+
+.workspace-followup {
   min-height: 44px;
 }
 
@@ -723,23 +732,25 @@ h2 {
 }
 
 .desktop-shell .presenter-page.settings-open {
-  grid-template-columns: minmax(0, 680px) 420px;
+  grid-template-columns: minmax(0, 1fr) 410px;
 }
 
-.desktop-shell .presenter-page.settings-open .qr-floating,
-.desktop-shell .presenter-page.settings-open .presenter-controls-overlay {
+.desktop-shell .settings-open .presenter-workspace-shell {
+  display: grid;
   grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
 }
 
 .desktop-shell .presenter-page.settings-open .presenter-settings-backdrop {
   align-items: flex-start;
   background: transparent;
-  bottom: 0;
-  justify-content: flex-start;
-  left: 0;
-  padding: 5px 10px 5px 5px;
-  right: 440px;
-  top: 0;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  overflow: visible;
+  padding: 0;
+  position: static;
 }
 
 .desktop-shell .presenter-page.settings-open .presenter-settings-modal {
@@ -748,20 +759,33 @@ h2 {
   overflow-y: auto;
 }
 
+@media (max-width: 759px) {
+  .desktop-shell .presenter-page.settings-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desktop-shell .settings-open .presenter-workspace-shell {
+    grid-column: 1;
+    justify-self: end;
+    width: min(100%, 410px);
+  }
+
+  .desktop-shell .presenter-page.settings-open .presenter-settings-backdrop {
+    background: rgb(23 22 26 / 62%);
+    padding: 5px;
+    position: fixed;
+  }
+}
+
 .desktop-shell .presenter-page.controls-open .qr-panel {
   justify-items: center;
   width: 100%;
 }
 
 .desktop-shell .presenter-page.controls-open .qr-panel .panel-heading {
-  justify-content: center;
+  justify-content: space-between;
   position: relative;
   width: 100%;
-}
-
-.desktop-shell .presenter-page.controls-open .qr-window-actions {
-  position: absolute;
-  right: 0;
 }
 
 .desktop-shell .presenter-controls-overlay {
@@ -812,7 +836,7 @@ h2 {
 }
 
 .presenter-workspace-shell,
-.qr-code-content:not([hidden]) {
+.workspace-content {
   display: contents;
 }
 
@@ -830,30 +854,36 @@ h2 {
   grid-template-rows: auto minmax(0, max-content) auto;
 }
 
-.desktop-shell .settings-open .presenter-workspace-shell.is-compact {
-  grid-column: 2;
-}
-
 .desktop-shell .is-compact .qr-panel {
   gap: 4px;
   box-shadow: var(--shadow-sm);
   padding: 8px 10px;
 }
 
-.desktop-shell .presenter-page .is-compact .qr-panel .panel-heading {
-  justify-content: flex-start;
-  min-height: 36px;
-}
-
-.is-compact .qr-panel .panel-heading h2 {
-  max-width: calc(100% - 152px);
-}
-
 .desktop-shell .is-compact .teacher-workspace {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+}
+
+.desktop-shell .is-compact .workspace-navigation {
+  position: static;
+}
+
+.desktop-shell .is-compact .workspace-content {
+  /* Keep the scrolling cards on an opaque, clipped surface inside the
+     transparent Windows presenter window. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 6px;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  contain: paint;
+  background: var(--bg);
+  border-radius: var(--radius-md);
 }
 
 .is-compact .workspace-navigation.has-raised-hands {
@@ -952,7 +982,7 @@ h2 {
 }
 
 .presenter-page.controls-open .qr-panel .panel-heading {
-  justify-content: center;
+  justify-content: space-between;
   width: 100%;
 }
 
@@ -989,21 +1019,17 @@ h2 {
   justify-content: space-between;
 }
 
-/* min-width: 0 all the way down. A flex item defaults to a content-based
-   minimum, so without this the heading refused to shrink and grew past the
-   panel instead — the label then ran under the window buttons rather than
-   truncating before them. */
 .qr-panel .panel-heading h2 {
   align-items: center;
   display: flex;
-  /* Shrink, but never grow: the expanded panel centres this heading, and a
-     heading that fills the row has nothing left to centre. */
-  flex: 0 1 auto;
-  gap: 7px;
+  flex: 0 0 auto;
+  margin: 0;
   min-width: 0;
 }
 
 .desktop-shell .qr-panel .panel-heading {
+  gap: 4px;
+  justify-content: space-between;
   -webkit-app-region: drag;
   app-region: drag;
   cursor: move;
@@ -1018,53 +1044,21 @@ h2 {
 
 .desktop-shell .qr-panel .panel-heading h2 {
   font-size: 15px;
-  white-space: nowrap;
-}
-
-/* Never shrink, and never shrunk out of the panel by the title.
-
-   The collapsed presenter window is 194px wide. 「加入場次」 fits beside two
-   buttons; "Join the class" does not, and because the buttons were flex items
-   after a nowrap heading, the last of them — the close button — was laid out at
-   x=189 in a 194px window and simply never seen. Every other guidance language
-   is longer than the Chinese too, so this had to stop depending on the label. */
-.qr-panel .panel-heading {
-  position: relative;
 }
 
 .qr-window-actions {
   -webkit-app-region: no-drag;
+  app-region: no-drag;
   align-items: center;
   display: flex;
-  flex: none;
+  flex: 0 0 auto;
   gap: 2px;
-  position: absolute;
-  right: 0;
-}
-
-.qr-heading-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qr-floating .qr-panel .panel-heading h2 {
-  max-width: calc(100% - 70px);
-}
-.qr-lingoact-icon {
-  width: 22px; height: 22px; flex: 0 0 22px;
-  border-radius: 6px;
-}
-
-/* The floating panel is 194px wide and holds a QR code, a URL, a title and two
-   window buttons. Keep the product mark compact so translated titles still
-   leave the window controls room. */
-.qr-floating .qr-panel .panel-heading {
-  gap: 6px;
+  margin: 2px 2px 0 0;
 }
 
 .qr-window-actions button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   align-items: center;
   background: transparent;
   border: 0;
@@ -1074,10 +1068,11 @@ h2 {
   justify-content: center;
   min-height: 30px;
   padding: 0;
-  width: 32px;
+  width: 28px;
 }
 
 .qr-window-actions button:hover {
+  color: var(--text);
   background: var(--track);
 }
 
@@ -1159,6 +1154,7 @@ h2 {
 }
 
 .ghost-button:hover {
+  color: var(--text);
   background: var(--surface-subtle);
   border-color: var(--border-strong);
 }
@@ -1171,6 +1167,7 @@ h2 {
 }
 
 .end-class-button:hover {
+  color: var(--danger);
   background: var(--danger-soft);
   border-color: var(--danger);
 }
@@ -1216,6 +1213,7 @@ h2 {
 }
 
 .control-toggle:hover {
+  color: var(--muted);
   background: var(--surface-subtle);
   border-color: var(--border-strong);
 }
@@ -1250,6 +1248,7 @@ h2 {
 }
 
 .tool-action:hover:not(:disabled) {
+  color: var(--text);
   background: var(--primary-soft);
   border-color: rgb(123 45 94 / 28%);
 }
@@ -1318,6 +1317,7 @@ h2 {
 }
 
 .control-action:hover {
+  color: var(--text);
   background: var(--surface-subtle);
   border-color: var(--border-strong);
 }
@@ -1338,6 +1338,7 @@ h2 {
 }
 
 .share-action:hover {
+  color: var(--text);
   background: var(--share-soft);
   border-color: rgb(37 157 144 / 28%);
 }
@@ -1504,6 +1505,7 @@ h2 {
 }
 
 .energy-control-action:hover {
+  color: var(--text);
   background: var(--energy-soft);
   border-color: rgb(138 100 21 / 30%);
 }
@@ -1520,6 +1522,7 @@ h2 {
 }
 
 .exit-ticket-button:hover {
+  color: var(--primary-dark);
   background: #f3e6ee;
   border-color: var(--primary);
 }
@@ -1541,6 +1544,7 @@ h2 {
 }
 
 .question-history-toggle:hover {
+  color: var(--text);
   background: var(--track);
 }
 
@@ -1571,6 +1575,7 @@ h2 {
 }
 
 .question-history-item:hover {
+  color: var(--text);
   background: var(--track);
 }
 
@@ -1650,6 +1655,7 @@ h2 {
 }
 
 .energy-action:hover {
+  color: var(--energy-dark);
   background: var(--energy-soft);
   border-color: rgb(138 100 21 / 35%);
 }
@@ -1899,6 +1905,7 @@ h2 {
 }
 
 .danger-ghost-button:hover {
+  color: var(--danger);
   background: var(--danger-soft);
   border-color: var(--danger);
 }
@@ -3847,6 +3854,7 @@ h2 {
 }
 
 .participant-history-toggle:hover {
+  color: var(--text);
   background: var(--track);
 }
 
@@ -5071,6 +5079,8 @@ h2 {
   text-align: center;
 }
 
+.app-credit p { margin: 0; }
+
 .app-credit a {
   color: inherit;
   text-decoration: underline;
@@ -5087,6 +5097,8 @@ h2 {
 }
 
 .app-update-version button {
+  min-height: 0;
+  padding: 0;
   background: transparent;
   color: var(--muted);
   font-size: 0.76rem;
@@ -5155,8 +5167,15 @@ h2 {
   text-decoration: none;
 }
 
-.online-count-link:hover {
-  opacity: 0.75;
+.online-count-link:hover,
+.online-count-link:focus-visible,
+.roster-sort:hover:not(:disabled),
+.roster-sort:focus-visible,
+.participant-hand:hover:not(:disabled),
+.participant-hand:focus-visible:not(:disabled) {
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: #fff;
 }
 
 .roster-window {
@@ -5283,6 +5302,13 @@ h2 {
   font-size: 0.82rem;
 }
 
+.roster-toolbar-actions {
+  align-items: center;
+  display: flex;
+  gap: 0.5ch;
+  margin-inline-start: auto;
+}
+
 .roster-sort {
   align-items: center;
   background: var(--surface-muted, #f4f2f6);
@@ -5294,10 +5320,6 @@ h2 {
   font-size: 0.76rem;
   gap: 4px;
   padding: 4px 10px;
-}
-
-.roster-sort:hover {
-  color: var(--text);
 }
 
 .roster-hint,
@@ -5356,6 +5378,13 @@ h2 {
   min-width: 0;
 }
 
+.roster-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .roster-badges {
   flex: 0 0 auto;
   font-size: 0.85em;
@@ -5394,29 +5423,25 @@ h2 {
   text-align: right;
 }
 
-.roster-call {
-  background: none;
+.roster-device-link {
+  align-items: center;
+  background: transparent;
   border: 0;
   border-radius: 6px;
-  color: var(--muted);
-  cursor: pointer;
+  color: inherit;
   display: inline-flex;
-  flex: 0 0 auto;
-  padding: 4px;
+  flex: 0 0 24px;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0;
+  width: 24px;
 }
 
-.roster-call:hover:not(:disabled) {
-  background: var(--primary, #7b2d5e);
-  color: #fff;
+.roster-device-link:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
-.roster-call:disabled {
-  cursor: default;
-  opacity: 0.3;
-}
-
-/* Two small buttons where the call button used to be. 380px is the whole
-   window, so they only carry an icon and lean on their titles. */
 .roster-award,
 .roster-remove {
   background: none;
@@ -6049,7 +6074,7 @@ h2 {
 }
 .ls-voice input:focus { outline: none; }
 .ls-voice-cycle { flex: 0 0 auto; border: 0; background: transparent; color: var(--ls-muted); font: inherit; font-size: 11px; font-weight: 750; cursor: pointer; }
-.ls-voice-cycle:hover { color: var(--ls-accent); }
+.ls-voice-cycle:hover { background: var(--ls-tint); color: var(--ls-accent); }
 
 
 .ls-synth {
@@ -6768,10 +6793,11 @@ h2 {
 .picture-writing-attempt > span { position: relative; min-width: 0; }
 .picture-writing-attempt img { display: block; width: 100%; border-radius: 7px; }
 .picture-writing-attempt b { position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; text-align: center; line-height: 22px; }
+.picture-writing-attempt:hover:not(:disabled) small { color: #fff; }
 .picture-writing-attempt small { display: block; margin-top: 5px; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .picture-writing-expanded { display: grid; grid-template-columns: 210px 1fr; gap: 18px; padding: 18px; min-height: 0; overflow: hidden; }
 .picture-writing-expanded aside { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
-.picture-writing-expanded aside button { padding: 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; cursor: pointer; }
+.picture-writing-expanded aside button { padding: 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; cursor: pointer; }
 .picture-writing-expanded aside button.is-on { border-color: var(--primary); background: var(--primary-soft); }
 .picture-writing-expanded aside span { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 6px; }
 .picture-writing-expanded aside img { width: 100%; border-radius: 3px; }
@@ -7103,8 +7129,9 @@ h2 {
   white-space: nowrap;
 }
 .question-answering-toggle:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: #fff;
 }
 .question-answering-toggle:disabled {
   cursor: default;
@@ -7168,13 +7195,20 @@ h2 {
 }
 .language-chip strong { font-size: 14px; font-weight: 600; }
 .language-chip small { color: var(--muted); font-size: 11px; }
-.language-chip:hover { border-color: var(--primary); }
 .language-chip.selected {
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;
 }
 .language-chip.selected small { color: rgb(255 255 255 / 78%); }
+.language-chip:hover:not(:disabled),
+.language-chip:focus-visible {
+  background: var(--primary-dark);
+  border-color: var(--primary);
+  color: #fff;
+}
+.language-chip:hover:not(:disabled) small,
+.language-chip:focus-visible small { color: #fff; }
 
 /* The ladder is a consequence of the track, not a second question, so it is
    shown as a quiet aside on the label rather than as another control. */
@@ -7478,7 +7512,15 @@ h2 {
 .flashcard-card-row .card-reading {
   font-size: 11.5px; font-style: normal; color: var(--muted); letter-spacing: .02em;
 }
-.teaching-cycle-panel summary { cursor: pointer; font-weight: 700; }
+.teaching-cycle-panel {
+  inset: 0;
+  margin: auto;
+  max-height: calc(100dvh - 24px);
+  width: calc(100% - 24px);
+  overflow: auto;
+}
+.teaching-cycle-panel::backdrop { background: rgb(23 22 26 / 40%); }
+.teaching-cycle-panel h2 { margin: 0; }
 .teaching-cycle-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .teaching-cycle-actions button, .teaching-cycle-editor button { padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); cursor: pointer; }
 .teaching-cycle-actions button:hover:not(:disabled), .teaching-cycle-editor button:hover:not(:disabled) { background: var(--primary); color: white; }
@@ -8154,6 +8196,13 @@ h2 {
 }
 
 .board-format-chip.is-selected span { color: var(--primary-dark); }
+
+.board-format-chip:hover:not(:disabled) {
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: #fff;
+}
+.board-format-chip:hover:not(:disabled) span { color: inherit; }
 
 /* ---- the class's own board ---- */
 
@@ -9656,3 +9705,170 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
   stroke: #bc7100;
   stroke-width: 2px;
 }
+
+.qr-expand-button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  min-height: 30px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.15;
+  text-align: left;
+  white-space: nowrap;
+}
+.qr-expand-button svg { flex: none; }
+.qr-expand-button:hover:not(:disabled) { background: var(--track); color: var(--text); }
+.join-display {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: clamp(8px, 2vh, 24px);
+  height: 100dvh;
+  padding: clamp(14px, 3vw, 40px);
+  background: var(--surface);
+  overflow: auto;
+}
+.join-display-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 8fr) minmax(max-content, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.join-display-heading h1 {
+  grid-column: 2;
+  margin: 0;
+  text-align: center;
+  font-size: clamp(18px, 3.3vw, 48px);
+}
+.join-display-heading button { justify-self: end; min-width: max-content; }
+.join-display-code {
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.join-display-code svg {
+  display: block;
+  width: min(100cqw, 100cqh);
+  height: auto;
+}
+.join-display-url {
+  margin: 0;
+  text-align: center;
+  font-size: clamp(32px, 5vw, 72px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.file-download-setting { display: flex; width: fit-content; align-items: center; gap: 0.35rem; }
+.file-download-setting input { width: auto; margin: 0; }
+
+.roster-group-award { max-width: 7rem; }
+
+.survey-description { white-space: pre-line; }
+.survey-section { margin-block: 0 0.5rem; }
+.survey-matrix { overflow-x: auto; }
+.survey-matrix table { width: 100%; border-collapse: collapse; }
+.survey-matrix th, .survey-matrix td { padding: 0.4rem; border: 1px solid var(--border); text-align: center; }
+.survey-matrix th[scope="row"] { text-align: left; }
+.survey-matrix td label { display: grid; min-height: 32px; place-items: center; cursor: pointer; }
+.survey-matrix input[type="radio"] { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--primary); }
+.participant-survey .quiz-choice-option { align-items: center; border: 1px solid var(--border); border-radius: 13px; display: flex; gap: 8px; padding: 8px 12px; }
+.participant-survey .quiz-choice-option label { border: 0; background: transparent; color: inherit; display: flex; flex: 1; gap: 7px; min-width: 0; padding: 4px 0; }
+.participant-survey .quiz-choice-option label input:is([type="radio"], [type="checkbox"]) { accent-color: var(--primary); flex: none; font: inherit; width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; }
+.participant-survey .quiz-choice-option label > span { line-height: 1.45; min-width: 0; }
+.participant-survey .quiz-choice-option.selected { background: var(--primary-soft); border-color: var(--primary); }
+.participant-survey .quiz-choice-option.has-other label { flex: none; max-width: 55%; }
+.participant-survey .quiz-other-input { flex: 1; min-width: 0; }
+.quiz-composer-backdrop {
+  --quiz-composer-inset: clamp(6px, 2vh, 16px);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  overflow: hidden;
+  padding: var(--quiz-composer-inset);
+  z-index: 60;
+}
+.quiz-composer-backdrop[hidden] { display: none; }
+.quiz-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: calc(100dvh - 2 * var(--quiz-composer-inset));
+  max-width: none;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  width: min(720px, 100%);
+}
+.quiz-composer-header,
+.quiz-composer > .modal-actions {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+}
+.quiz-composer-header {
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+}
+.quiz-composer-header h2 { margin: 0; }
+.quiz-composer-header .icon-button { flex: none; }
+.quiz-composer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  scrollbar-gutter: stable;
+}
+.quiz-composer > .modal-actions {
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.quiz-composer-fields { border: 0; display: grid; gap: 12px; margin: 0; min-width: 0; padding: 0; }
+.quiz-composer-fields > label,
+.quiz-composer-items label { display: grid; gap: 5px; }
+.quiz-composer-sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.quiz-composer-sources button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+.quiz-composer-capture { max-height: 200px; max-width: 100%; object-fit: contain; }
+.quiz-composer-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.original-exam-preview { display: grid; gap: 10px; }
+.original-exam-source-options { list-style: none; }
+.original-exam-preview img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+}
+.participant-original-exam { display: grid; gap: 12px; margin-bottom: 14px; }
+.original-exam-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.original-exam-header h2 { margin: 0; }
+.original-exam-feedback { margin: 0; color: var(--primary-dark); white-space: pre-wrap; overflow-wrap: anywhere; }
+.original-exam-passage, .original-exam-question {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.original-exam-passage h3 { margin: 0 0 8px; }
+.original-exam-passage p, .original-exam-stem { white-space: pre-wrap; overflow-wrap: anywhere; }
+.original-exam-question legend { padding: 0 5px; font-weight: 700; }
+.original-exam-points { margin-inline-start: .75em; font-weight: 400; }
+.original-exam-question > small { display: block; margin-top: 6px; }
+.original-exam-options { display: grid; gap: 6px; }
+.original-exam-options button { justify-content: flex-start; text-align: start; white-space: normal; min-height: 44px; }
+.original-exam-options button[aria-pressed="false"] { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.original-exam-question textarea { min-height: 90px; }
+.original-exam-reference img { display: block; width: 100%; height: auto; margin-top: 8px; }
+.original-exam-figure { position: relative; overflow: hidden; width: min(100%, 620px); margin: 8px 0; }
+.original-exam-figure img { position: absolute; max-width: none; height: auto; }
+.quiz-composer-items { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.quiz-composer-items .presenter-quiz-review-item { min-width: 0; }
+.quiz-composer-items .presenter-quiz-question-heading strong { white-space: pre-wrap; overflow-wrap: anywhere; }
+.quiz-composer-items .presenter-quiz-review-item > ol,
+.quiz-composer-items .presenter-quiz-review-item > ul { padding-inline-start: 1.5rem; }
+.quiz-composer-items .presenter-quiz-review-item input[type="number"] { max-width: 8rem; }

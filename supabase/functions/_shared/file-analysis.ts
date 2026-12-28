@@ -1,5 +1,6 @@
 import { geminiThinkingConfig, requestGemini } from './ai.ts'
 import { feedbackSystemPrompt, type FeedbackSettings } from './feedback-language.ts'
+import { analyzeAudioResponse } from './audio-analysis.ts'
 
 // Gemini reads these directly. Office formats (docx/pptx/xlsx) are deliberately
 // absent: they would need conversion, and a confident-sounding analysis of bytes
@@ -43,6 +44,14 @@ const fileAnalysisSchema = {
   ],
 }
 
+const photoDescriptionSchema = {
+  ...fileAnalysisSchema,
+  properties: {
+    ...fileAnalysisSchema.properties,
+    score: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
+  },
+}
+
 function bytesToBase64(bytes: Uint8Array) {
   let binary = ''
   for (let index = 0; index < bytes.length; index += 0x8000) {
@@ -76,7 +85,29 @@ export async function analyzeFileResponse(input: {
   classInstruction?: string
   feedbackSettings?: FeedbackSettings
 }) {
-  const describing = Boolean(input.caption?.text || input.caption?.audio)
+  if (input.caption?.audio) {
+    const [photo] = input.files
+    if (input.files.length !== 1) throw new Error('A spoken description must be paired with one photo.')
+    const result = await analyzeAudioResponse({
+      mode: 'oral_response', promptText: input.promptText, screenshotUrl: null,
+      questionImage: input.questionImage, studentPhoto: { mimeType: photo.mimeType, bytes: photo.fileBytes },
+      audioMimeType: input.caption.audio.mimeType, audioBytes: input.caption.audio.bytes,
+      classInstruction: input.classInstruction, feedbackSettings: input.feedbackSettings,
+    })
+    const english = result.translations?.en
+    const oralFeedback = (feedback: typeof result) => ({
+      completeness: feedback.completeness || '', clarity: feedback.clarity || '',
+      relevance: feedback.relevance || '', text_type: feedback.text_type || '', limitations: feedback.limitations || [],
+    })
+    return {
+      score: result.score,
+      summary_zh_tw: result.summary || '', summary_en: english?.summary || '',
+      strengths_zh_tw: result.strengths || [], strengths_en: english?.strengths || [],
+      improvements_zh_tw: result.improvements || [], improvements_en: english?.improvements || [],
+      oral_feedback: { zh_tw: oralFeedback(result), en: english ? oralFeedback(english) : null },
+    }
+  }
+  const describing = Boolean(input.caption?.text)
   const marking = Boolean(input.questionImage) || Boolean(input.promptText)
   const parts: Array<Record<string, unknown>> = [
     { text: JSON.stringify({
@@ -100,11 +131,6 @@ export async function analyzeFileResponse(input: {
     if (input.files.length > 1) parts.push({ text: file.fileName })
     parts.push({ inlineData: { mimeType: file.mimeType, data: bytesToBase64(file.fileBytes) } })
   }
-  if (input.caption?.audio) {
-    parts.push({ text: '以下是這位學生對照片所錄的口說說明：' })
-    parts.push({ inlineData: { mimeType: input.caption.audio.mimeType, data: bytesToBase64(input.caption.audio.bytes) } })
-  }
-
   // 拍照描述 is marked on the language, not on the answer. The photograph is of
   // something real — a desk, a tree, a bus stop — so there is nothing to get
   // right or wrong about it, and a verdict of "incorrect" on someone's desk is
@@ -112,9 +138,9 @@ export async function analyzeFileResponse(input: {
   // is in the picture and whether the language reaches for this class's level.
   const describingInstruction = [
     '這是語言課的「拍照描述」：學生拍下真實的東西，再用學習中的語言說明它。照片本身沒有對錯，要評的是語言。',
-    '請先看照片，再讀（或聽）學生的說明，判斷：說明的內容跟照片相不相符、有沒有做到教師交代的事、用詞與句型是否清楚正確。',
-    'verdict 用來表示說明的完成度：correct 說明清楚完整且與照片相符；partial 有做到但漏了要求的項目或語言上有影響理解的錯誤；incorrect 說明與照片不符或幾乎沒有描述；unscored 檔案或錄音無法判讀。',
-    '若說明是錄音，transcript 不必輸出，但 summary 要說明你聽到的內容大意。發音口音本身不是錯誤。',
+    '請先看照片，再讀學生的說明，判斷：說明的內容跟照片相不相符、有沒有做到教師交代的事、用詞與句型是否清楚正確。',
+    'verdict 用來表示說明的完成度：correct 說明清楚完整且與照片相符；partial 有做到但漏了要求的項目或語言上有影響理解的錯誤；incorrect 說明與照片不符或幾乎沒有描述；unscored 檔案無法判讀。',
+    'score 是滿分 100 的整數。以班級程度評分，按完成度、內容與照片的關聯及語言清楚程度給分。unscored 填 null。',
     'improvements 請給具體、能立刻改的語言建議（某個詞用錯、少了哪個成分、可以再加什麼細節），不要只說「可以更詳細」。',
     input.classInstruction || '',
   ].filter(Boolean).join('\n')
@@ -136,7 +162,7 @@ export async function analyzeFileResponse(input: {
     contents: [{ role: 'user', parts }],
     generationConfig: {
       thinkingConfig: geminiThinkingConfig('realtime'),
-      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: fileAnalysisSchema } },
+      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: describing ? photoDescriptionSchema : fileAnalysisSchema } },
     },
   }), 'realtime', {
     primaryTimeoutMs: Math.min(60_000, (marking ? 45_000 : 40_000) + (input.files.length - 1) * 8_000),
@@ -149,6 +175,10 @@ export async function analyzeFileResponse(input: {
   // Older deployments and open-ended work both come back without a usable mark;
   // normalising here keeps every reader from having to guess what null means.
   if (!['correct', 'partial', 'incorrect', 'unscored'].includes(parsed.verdict)) parsed.verdict = 'unscored'
+  if (describing) {
+    if (parsed.verdict === 'unscored' || !Number.isInteger(parsed.score) || parsed.score < 0 || parsed.score > 100) parsed.score = null
+    return parsed
+  }
   parsed.score = typeof parsed.score === 'number' && Number.isFinite(parsed.score)
     ? Math.max(0, Math.min(100, Math.round(parsed.score)))
     : null

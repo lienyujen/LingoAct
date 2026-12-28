@@ -1,3 +1,4 @@
+import { handoffText } from '../lib/handoffText'
 import { MAX_RECORDING_SECONDS } from '../../supabase/functions/_shared/recording-limits'
 import { OriginalPromptOption } from './OriginalPromptOption'
 import type { Question } from '../types'
@@ -8,7 +9,7 @@ import { ArrowsClockwise, CardsThree, Crop, Image as ImageIcon, Microphone, Pape
 import { TimingRow } from './TimingRow'
 import { dispatchPictureWriting, describePicture, generatePicture } from '../lib/picture'
 import type { GeneratedPicture, PictureStoryboard } from '../lib/picture'
-import { presenterLookup, usePresenterText } from '../lib/presenterI18n'
+import { presenterLookup, usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
 import type { QuestionDraft } from './QuestionEditor'
 
 type Props = {
@@ -71,6 +72,7 @@ export function PictureStudioModal({
   onDispatch,
 }: Props) {
   const t = usePresenterText()
+  const locale = usePresenterLocale()
   const topicId = useId()
   const [direction, setDirection] = useState('')
   const [picture, setPicture] = useState<GeneratedPicture | null>(null)
@@ -80,6 +82,7 @@ export function PictureStudioModal({
   // The teacher may have rewritten the instruction; flipping between speaking
   // and writing should not silently throw that away.
   const [promptTouched, setPromptTouched] = useState(false)
+  const [audioAiGrading, setAudioAiGrading] = useState(true)
   const [prepareSeconds, setPrepareSeconds] = useState<number | null>(null)
   const [answerSeconds, setAnswerSeconds] = useState<number | null>(null)
   const selectedAnswerSeconds = mode === 'written' && answerSeconds === MAX_RECORDING_SECONDS ? 180 : answerSeconds
@@ -200,6 +203,7 @@ export function PictureStudioModal({
         promptText: dispatchPrompt,
         promptSuffix,
         useOriginalPrompt,
+        audioAiGrading: mode === 'spoken' ? audioAiGrading : undefined,
         prepareSeconds: mode === 'spoken' ? prepareSeconds : null,
         answerSeconds: selectedAnswerSeconds,
       })
@@ -339,6 +343,7 @@ export function PictureStudioModal({
               {/* An ordering quiz is answered through the attempt flow, which
                   has no clock of its own to set here. */}
               <div className="ps-timing" hidden={mode === 'ordering'}>
+                {mode === 'spoken' && <label className="multi-select-setting"><input type="checkbox" checked={audioAiGrading} onChange={event => setAudioAiGrading(event.target.checked)} />{handoffText(locale, 'autoAudio')}</label>}
                 {mode === 'spoken' && (
                   <TimingRow
                     label={t('prepareTime')}

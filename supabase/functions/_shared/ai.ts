@@ -29,6 +29,7 @@ export function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
 }
 
 type GeminiRequestOptions = {
+  signal?: AbortSignal
   primaryTimeoutMs?: number
   fallbackTimeoutMs?: number
 }
@@ -81,7 +82,7 @@ export async function requestGemini(
           'Content-Type': 'application/json',
         },
         body,
-        signal: AbortSignal.timeout(index === 0 ? primaryTimeoutMs : fallbackTimeoutMs),
+        signal: AbortSignal.any([AbortSignal.timeout(index === 0 ? primaryTimeoutMs : fallbackTimeoutMs), ...(options.signal ? [options.signal] : [])]),
       })
       // Streaming providers can send headers well before generation finishes.
       // Keep body reading inside the timeout/fallback boundary as well.

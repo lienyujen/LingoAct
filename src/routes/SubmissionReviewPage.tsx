@@ -1,12 +1,15 @@
 import { uiText } from '../lib/uiText'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CaretLeft, CaretRight, PencilSimpleLine, X } from '@phosphor-icons/react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { isImageFile } from '../lib/fileKinds'
 import { FileTypeIcon } from '../components/FileTypeIcon'
+import { OralTaskFeedback } from '../components/OralTaskFeedback'
+import { classroomMessage } from '../lib/classroomMessages'
 import { getPresenterToken } from '../lib/presenterAuth'
 import { PresenterLanguageScope, presenterLocaleFor, presenterLookup } from '../lib/presenterI18n'
 import { requireSupabase } from '../lib/supabase'
+import { useSessionAnonymity } from '../lib/useSessionAnonymity'
 import { useStableSignedUrls } from '../lib/stableSignedUrls'
 import type { FileResponse, Question } from '../types'
 
@@ -34,7 +37,8 @@ export function SubmissionReviewPage() {
   // spoken 說明 afresh. Without this the <audio> was handed a new src mid-play
   // and stopped.
   const responses = useStableSignedUrls(rawResponses, 'caption_audio_url')
-  const [anonymous, setAnonymous] = useState(false)
+  const anonymous = useSessionAnonymity(sessionId, 'submissions')
+  const [params] = useSearchParams()
   const [at, setAt] = useState(0)
   const [error, setError] = useState('')
 
@@ -90,8 +94,8 @@ export function SubmissionReviewPage() {
         drawable: isImageFile(file.mime_type, file.name),
         owner: anonymous ? t('anonymousUpload', { n: index + 1 }) : file.participant_name,
         page: shown.length > 1 ? t('reviewPageOf', { n: page + 1, total: shown.length }) : '',
-        status: marked.analysis_status,
-        analysis: marked.analysis_json,
+        status: (question?.wants_caption ? file : marked).analysis_status,
+        analysis: (question?.wants_caption ? file : marked).analysis_json,
         // 拍照描述 hands in a picture with something said about it, and the
         // description is the answer — looking at the photograph alone would be
         // marking the wrong half.
@@ -99,9 +103,14 @@ export function SubmissionReviewPage() {
         captionAudio: file.caption_audio_url || '',
       }))
     })
-  }, [anonymous, responses, t])
+  }, [anonymous, question?.wants_caption, responses, t])
 
   const total = pages.length
+  const selectedId = params.get('responseId')
+  const selectedIndex = pages.findIndex(page => page.id === selectedId)
+  useEffect(() => {
+    if (selectedIndex >= 0) setAt(selectedIndex)
+  }, [selectedId, selectedIndex])
   const index = total ? Math.min(at, total - 1) : 0
   const current = pages[index]
 
@@ -130,7 +139,6 @@ export function SubmissionReviewPage() {
           <h1>{question?.prompt_text || question?.title || t('studentAnswers')}</h1>
         </div>
         <label className="show-answers-toggle">
-          <input checked={anonymous} type="checkbox" onChange={(event) => setAnonymous(event.target.checked)} />
           {t('showAnonymously')}
         </label>
         <button aria-label={t('close')} className="icon-button" title={t('close')} type="button" onClick={() => void window.lingoActDesktop?.close()}>
@@ -183,9 +191,10 @@ export function SubmissionReviewPage() {
                         : analysis.verdict}
                     </span>
                   )}
-                  {typeof analysis.score === 'number' && <span className="upload-score">{t('points', { n: analysis.score })}</span>}
+                  {typeof analysis.score === 'number' && <span className="upload-score">{analysis.oral_feedback && `${classroomMessage(locale, 'oralClassroomScore')} · `}{t('points', { n: analysis.score })}</span>}
                 </div>
                 <p>{analysis.summary_zh_tw}</p>
+                {analysis.oral_feedback && <OralTaskFeedback analysis={analysis.oral_feedback.zh_tw} locale={locale} />}
                 {analysis.strengths_zh_tw.length > 0 && (
                   <>
                     <h2>{t('didWell')}</h2>

@@ -140,7 +140,7 @@ Deno.serve(async (req) => {
       supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').limit(500),
       supabase.from('answers').select('question_id, participant_id, answer_value, answer_values, answer_text, is_correct').eq('session_id', sessionId).order('submitted_at').limit(10000),
       supabase.from('audio_responses').select('question_id, analysis_status, detected_language, transcript, score, analysis_json, submitted_at').eq('session_id', sessionId).order('submitted_at').limit(10000),
-      supabase.from('file_responses').select('question_id, participant_id, name, mime_type, analysis_status, analysis_json, submitted_at').eq('session_id', sessionId).order('submitted_at').limit(10000),
+      supabase.from('file_responses').select('id, question_id, participant_id, name, mime_type, analysis_status, analysis_json, submitted_at').eq('session_id', sessionId).order('submitted_at').limit(10000),
       supabase.from('ai_summaries').select('question_id, output_json').eq('session_id', sessionId).eq('type', 'question_analysis').eq('status', 'success').order('created_at').limit(500),
       supabase.from('exit_tickets').select('most_useful, still_confused, understanding_score, engagement_score, next_suggestion, response_text, rating').eq('session_id', sessionId).order('submitted_at').limit(5000),
       // A 討論板 post is the answer to a 討論板, and it is the only kind of
@@ -163,11 +163,12 @@ Deno.serve(async (req) => {
     const answers = answerResult.data || []
     const boardPosts = boardPostResult.data || []
     const audioResponses = audioResponseResult.data || []
-    // A student's pages carry one mark between them, so the submission — not
-    // the file — is the unit everything below counts in.
+    // Pages share a grade for homework. A student's photo descriptions carry
+    // independent language evidence and need to reach the report separately.
     const fileResponses = fileResponseResult.data || []
+    const photoQuestions = new Set(questions.filter(question => question.wants_caption).map(question => question.id))
     const fileSubmissions = [...fileResponses.reduce((byStudent, upload) => {
-      const key = `${upload.question_id}:${upload.participant_id}`
+      const key = photoQuestions.has(upload.question_id) ? upload.id : `${upload.question_id}:${upload.participant_id}`
       const kept = byStudent.get(key)
       const better = !kept
         || (kept.analysis_status !== 'success' && upload.analysis_status === 'success')
@@ -239,10 +240,13 @@ Deno.serve(async (req) => {
       const quiz = quizByQuestion.get(question.id)
       const questionQuizItems = quiz ? (quizItems || []).filter((item) => item.quiz_id === quiz.id) : []
       const questionQuizAttempts = quiz ? (quizAttempts || []).filter((attempt) => attempt.quiz_id === quiz.id) : []
+      const survey = typeof quiz?.survey_description === 'string' || questionQuizAttempts.some(attempt => attempt.max_score === 0)
       const customQuiz = quiz ? {
         title: quiz.title,
         direction: quiz.direction,
         total_points: quiz.total_points,
+        graded: quiz.graded !== false,
+        survey,
         items: questionQuizItems.map((item) => {
           const key = quizKeyByItem.get(item.id)
           return {
@@ -252,6 +256,7 @@ Deno.serve(async (req) => {
             prompt_text: item.prompt_text,
             options: item.options,
             points: item.points,
+            matrix_rows: survey ? item.survey_details?.matrix_rows : undefined,
             accepted_answers: key?.accepted_answers || [],
             rubric: key?.rubric || '',
           }
@@ -285,6 +290,7 @@ Deno.serve(async (req) => {
       return {
         question_id: question.id,
         type: question.type,
+        photo_description: Boolean(question.wants_caption),
         title: question.title,
         prompt_text: question.prompt_text,
         options: question.options,
@@ -316,6 +322,8 @@ Deno.serve(async (req) => {
           summary: upload.analysis_json?.summary_zh_tw ?? null,
           strengths: upload.analysis_json?.strengths_zh_tw ?? [],
           improvements: upload.analysis_json?.improvements_zh_tw ?? [],
+          ...(upload.analysis_status === 'success' && upload.analysis_json?.oral_feedback
+            ? { oral_feedback: upload.analysis_json.oral_feedback.zh_tw } : {}),
         })),
         // What the class actually wrote to each other. A summary of a lesson
         // that held a discussion and cannot quote any of it is missing the
@@ -390,7 +398,7 @@ Deno.serve(async (req) => {
     }
 
     const result = await callAiJson(
-      feedbackSystemPrompt('你是 LingoAct 的課堂互動與形成性評量分析顧問。請先以繁體中文根據匿名化統計、講師派送的課程文字與連結、課堂原文逐字稿、彈幕內容、每題作答結果、錄音評測、既有題目分析與 Exit Ticket，產生可供講者課後使用的完整報告；再於 translations.en 輸出結構相同、證據與意義一致的自然英文版本。英文版本是翻譯，不可另行推論。lesson_transcript 是講師授課內容：若有內容，lesson_key_points 必須將整節課整理成精煉、具結構且可直接給教師與學生閱讀的課堂重點，不可逐句照抄、不可顯示逐字稿；若 lesson_transcript 為空，中英文 lesson_key_points 都必須回傳空陣列。逐字稿可用來核對互動脈絡與提出教學建議，但不可把講師說的話誤認為學生意見或學習證據。錄音題的 audio_evaluations 包含匿名化逐字稿、分數及個別 AI 評語，必須納入該題的 result_summary、evidence 與整體學習分析。若有 pronunciation，按課堂語言和已提供的回饋分類，區別發音觀察與漏讀等內容問題。從確實聽清的片段找出反覆出現的問題及練法，標為 needs_confirmation 或音訊無法判讀的部分只列為待確認，不算錯誤或零分。上傳作答題的 file_submissions 是學生寫在紙上或做成檔案後上傳、再由 AI 逐份批改的結果，一位學生一筆（file_count 是他交了幾個檔）；判定與分數必須納入該題的 result_summary 與 evidence，analysis_status 不是 success 的代表尚未批改，只能算在未批改份數裡，不可當成沒作答，也不可臆測其內容。討論板題目的學生作答是 board_posts，不是 answers：只要 board_posts 有資料，就不可把該題判斷為無人作答或作答率 0%，其 answer_count 計的是有發表的人數。討論板的內容要納入該題的 result_summary 與 evidence，並可用來觀察學生之間的互動與想法。自訂測驗的 custom_quiz 包含題目、選項、正確答案、匿名化學生答案、得分與回饋，必須逐題分析其答題表現、錯誤與迷思，並納入對應的 question_findings；只要 attempts 有資料，就不可把該測驗判斷為無人作答。instructor_shared_contents 是講師提供的課程參考資料。所有結論都要指出資料證據；資料不足時必須寫入 limitations。不可推測學生身分，也不可把投票題當成對錯題。question_findings 的 question_id 必須原樣使用輸入中的 ID 以供系統對應，但不可在其他文字欄位中顯示或解釋 ID。', session),
+      feedbackSystemPrompt('你是 LingoAct 的課堂互動與形成性評量分析顧問。請先以繁體中文根據匿名化統計、講師派送的課程文字與連結、課堂原文逐字稿、彈幕內容、每題作答結果、錄音評測、既有題目分析與 Exit Ticket，產生可供講者課後使用的完整報告；再於 translations.en 輸出結構相同、證據與意義一致的自然英文版本。英文版本是翻譯，不可另行推論。lesson_transcript 是講師授課內容：若有內容，lesson_key_points 必須將整節課整理成精煉、具結構且可直接給教師與學生閱讀的課堂重點，不可逐句照抄、不可顯示逐字稿；若 lesson_transcript 為空，中英文 lesson_key_points 都必須回傳空陣列。逐字稿可用來核對互動脈絡與提出教學建議，但不可把講師說的話誤認為學生意見或學習證據。錄音題的 audio_evaluations 包含匿名化逐字稿、分數及個別 AI 評語，必須納入該題的 result_summary、evidence 與整體學習分析。若有 pronunciation，按課堂語言和已提供的回饋分類，區別發音觀察與漏讀等內容問題。從確實聽清的片段找出反覆出現的問題及練法，標為 needs_confirmation 或音訊無法判讀的部分只列為待確認，不算錯誤或零分。口語表達的課堂分數依任務功能、可理解度、情境與內容、語篇型態綜合評估；彙整實際證據，不重評個別分數或推定正式口試等級。file_submissions 是已提交檔案的評語；一般上傳作答每人一筆，photo_description 每張照片一筆。若有 oral_feedback，依上述四項摘要口說表現與錄音限制，分開呈現書面描述；判定與分數必須納入該題的 result_summary 與 evidence，analysis_status 不是 success 的代表尚未批改，只能算在未批改份數裡，不可當成沒作答，也不可臆測其內容。討論板題目的學生作答是 board_posts，不是 answers：只要 board_posts 有資料，就不可把該題判斷為無人作答或作答率 0%，其 answer_count 計的是有發表的人數。討論板的內容要納入該題的 result_summary 與 evidence，並可用來觀察學生之間的互動與想法。自訂測驗的 custom_quiz 包含題目、選項、正確答案、匿名化學生答案、得分與回饋，必須逐題分析其答題表現、錯誤與迷思，並納入對應的 question_findings；只要 attempts 有資料，就不可把該測驗判斷為無人作答。若 custom_quiz.survey 為 true，這是問卷或課後回饋，請逐題整理回覆分布與意見；矩陣題按 matrix_rows 的列順序整理，不可判定對錯或虛構分數。instructor_shared_contents 是講師提供的課程參考資料。所有結論都要指出資料證據；資料不足時必須寫入 limitations。不可推測學生身分，也不可把投票題當成對錯題。question_findings 的 question_id 必須原樣使用輸入中的 ID 以供系統對應，但不可在其他文字欄位中顯示或解釋 ID。', session),
       summaryInput,
       sessionAnalysisSchema,
       null,

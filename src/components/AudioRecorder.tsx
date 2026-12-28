@@ -1,5 +1,6 @@
+import { handoffText } from '../lib/handoffText'
 import { PronunciationFeedback } from './PronunciationFeedback'
-import { MandarinOralFeedback } from './MandarinOralFeedback'
+import { OralTaskFeedback } from './OralTaskFeedback'
 import { recordingLimitMs } from '../../supabase/functions/_shared/recording-limits'
 import { RecordingComparison } from './RecordingComparison'
 import { classroomMessage } from '../lib/classroomMessages'
@@ -156,7 +157,9 @@ export function AudioRecorder({ busy, question, response, onSubmit, onDiscard, l
             <ArrowCounterClockwise size={17} />{participantText(locale, 'recordAgain')}
           </button>
         )}
-        {response.analysis_status === 'success' && analysis ? (
+        {question.audio_ai_grading === false ? <p className="audio-feedback-summary">
+          {response.score === null ? handoffText(locale, 'gradeWaiting') : `${handoffText(locale, 'manualScore')} · ${response.score}`}
+        </p> : response.analysis_status === 'success' && analysis ? (
           <>
             <div className="audio-feedback-heading">
               <div>
@@ -167,7 +170,7 @@ export function AudioRecorder({ busy, question, response, onSubmit, onDiscard, l
             </div>
             <p className="audio-feedback-summary">{analysis.summary}</p>
             <RecordingPlayer recording={response} locale={locale} student />
-            {analysis.text_type ? <MandarinOralFeedback analysis={analysis} locale={locale} /> : (
+            {analysis.text_type ? <OralTaskFeedback analysis={analysis} locale={locale} /> : (
               <div className="audio-analysis-grid">
                 <div><strong>{participantText(locale, 'relevance')}</strong><p>{analysis.relevance}</p></div>
                 <div><strong>{participantText(locale, 'clarity')}</strong><p>{analysis.clarity}</p></div>

@@ -85,14 +85,14 @@ async function main() {
     channel: () => channel, removeChannel: () => {},
     from(table) {
       reads++
-      const query = { select() { return this }, eq() { return this }, order() { return this }, limit() { return this },
-        then(resolve) { return Promise.resolve({ data: db[table], error: failReads ? new Error('offline fixture') : null }).then(resolve) } }
+      const query = { select() { return this }, eq() { return this }, order() { return this }, range(start, end) { this.rows = db[table].slice(start, end + 1); return this },
+        then(resolve) { return Promise.resolve({ data: this.rows, error: failReads ? new Error('offline fixture') : null }).then(resolve) } }
       return query
     },
     functions: { async invoke(_name, options) {
       privateReads++
       const action = options.body.action
-      return { data: action.includes('quiz') ? { attempts: [] } : action.includes('board') ? { posts: [] } : { responses: [] }, error: null }
+      return { data: action.includes('quiz') ? { attempts: [], quizzes: [] } : action.includes('board') ? { posts: [] } : { responses: [] }, error: null }
     } },
   }
   const classroomGroups = load('src/lib/classroomGroups.ts')
@@ -107,7 +107,7 @@ async function main() {
   })
   api.useStandingsBroadcast('class', 'presence', { groups: [{ id: 'team-a' }, { id: 'team-b' }], members: { p0: 'team-a', p1: 'team-b' } })
   await hookClock.tick(350); await hookClock.tick(1000)
-  assert.equal(reads, 6); assert.equal(privateReads, 3)
+  assert.equal(reads, 6); assert.equal(privateReads, 4)
   const initial = sent.at(-1).payload.rows.find(row => row.id === 'p0')
   const initialScore = initial.score
   assert.equal(initial.group.id, 'team-a')
@@ -123,7 +123,7 @@ async function main() {
   assert.equal(sent.length, sentBefore + 1)
   assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score, initialScore + 1)
   assert.equal(reads, 6, 'awarding the whole class must do zero extra database reads')
-  assert.equal(privateReads, 3)
+  assert.equal(privateReads, 4)
   const beforeUnchanged = sent.length
   emit('participants', 'UPDATE', db.participants[0])
   await hookClock.tick(1000)
@@ -137,7 +137,7 @@ async function main() {
   assert.equal(reads, 6)
   bindings.find(binding => binding.type === 'broadcast' && binding.filter.event === 'score_sources_changed').callback({ payload: { source: 'quiz' } })
   await hookClock.tick(1000)
-  assert.equal(privateReads, 4, 'answer-key corrections reload only the private quiz source')
+  assert.equal(privateReads, 5, 'answer-key corrections reload only the private quiz source')
   assert.equal(reads, 6)
   failReads = true
   const beforeFailure = sent.length
@@ -156,9 +156,11 @@ async function main() {
   })
   ownApi.useMyStanding('class', 'p0', () => handSyncs++)
   const scores = ownBindings.find(binding => binding.filter.event === 'standings').callback
-  scores({ payload: { sentAt: 200, rows: [{ id: 'p0', score: 12 }] } })
-  scores({ payload: { sentAt: 100, rows: [{ id: 'p0', score: 3 }] } })
+  scores({ payload: { sentAt: 200, rows: [{ id: 'p0', score: 12, badges: [] }] } })
+  scores({ payload: { sentAt: 100, rows: [{ id: 'p0', score: 3, badges: [] }] } })
   assert.equal(ownUpdates.length, 1, 'out-of-order broadcasts cannot roll back scores')
+  scores({ payload: { sentAt: 300, rows: [{ id: 'p1', score: 20, badges: [] }] } })
+  assert.equal(ownUpdates.length, 1, 'a payload without the student retains the last valid score')
   const hands = ownBindings.find(binding => binding.filter.event === 'hands_lowered').callback
   hands({ payload: { participantId: 'another-student' } }); assert.equal(handSyncs, 0)
   hands({ payload: { participantId: 'p0' } }); hands({ payload: { participantId: '' } }); assert.equal(handSyncs, 2)

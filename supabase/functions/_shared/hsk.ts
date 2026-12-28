@@ -79,8 +79,9 @@ export function hskSenseLevel(word: string, pinyin: string, pos: string, context
 }
 
 export function hskActivityReference(framework: string | null | undefined, code: string | null | undefined) {
-  const level = hskLevelOf(framework, code) as keyof typeof HSK_SYLLABUS.tasks
-  if (!level) return ''
+  const band = hskLevelOf(framework, code)
+  if (!band) return ''
+  const level = String(band) as keyof typeof HSK_SYLLABUS.tasks
   const tasks = HSK_SYLLABUS.tasks[level].map(task => task.title)
   const topics = [...new Set(HSK_SYLLABUS.topics[level].map(topic => topic.subcategory))]
   return [

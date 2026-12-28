@@ -11,6 +11,8 @@ import { StrokePracticeLinks } from './StrokePracticeLinks'
 import { ReadingPassageView } from './ReadingPassageView'
 import { MyUploadMarking } from './ParticipantFilePanel'
 import { ParticipantFlashcards } from './ParticipantFlashcards'
+import { ParticipantOriginalExam } from './ParticipantOriginalExam'
+import { ParticipantSurvey } from './ParticipantSurvey'
 import { ListeningPlayer } from './ListeningPlayer'
 import { ParticipantTeachingContext } from './ParticipantTeachingContext'
 import { participantQuizPayload } from '../lib/participantQuizPayload'
@@ -249,7 +251,11 @@ export function ParticipantQuestionHistory({ analyses,
                         locale={locale}
                       />
                     )}
-                    {question.type === 'custom_quiz' && quiz?.quiz.requested_type === 'flashcard' ? (
+                    {question.type === 'custom_quiz' && quiz?.quiz.original_exam ? (
+                      <ParticipantOriginalExam data={quiz} locale={locale} closed />
+                    ) : question.type === 'custom_quiz' && quiz && typeof quiz.quiz.survey_description === 'string' ? (
+                      <ParticipantSurvey data={quiz} locale={locale} closed />
+                    ) : question.type === 'custom_quiz' && quiz?.quiz.requested_type === 'flashcard' ? (
                       <ParticipantFlashcards
                         strokePractice={flashcardStrokePractice}
                         learningCredentials={teachingCredentials}

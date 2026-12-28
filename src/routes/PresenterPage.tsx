@@ -35,6 +35,7 @@ import { QuestionHistory } from '../components/QuestionHistory'
 import { HandwritingResults } from '../components/HandwritingResults'
 import { QuestionResult } from '../components/QuestionResult'
 import { PresenterQuestionClock } from '../components/PresenterQuestionClock'
+import { handoffText } from '../lib/handoffText'
 import { TeachingCyclePanel } from '../components/TeachingCyclePanel'
 import { fileDataUrl } from '../lib/screenshotInteraction'
 import { screenDispatchQuestion } from '../lib/screenDispatch'
@@ -52,6 +53,9 @@ import { SentenceWallModal } from '../components/SentenceWallModal'
 import { SentenceWallPanel } from '../components/SentenceWallPanel'
 import { composeSentenceWall, dispatchTextFor, openSentenceWall } from '../lib/sentenceWall'
 import type { SentenceWallComposition } from '../lib/sentenceWall'
+import { CustomQuizComposer, type QuizPublishMaterial } from '../components/CustomQuizComposer'
+import { originalExamNeedsAnswer, type QuizPreview, type QuizPreviewItem } from '../../supabase/functions/_shared/quiz-preview'
+import type { OriginalExamPreview } from '../lib/originalExamPdf'
 import { FileTransferModal } from '../components/FileTransferModal'
 import { finalizeLottery } from '../lib/lottery'
 import { classAnnotation } from '../lib/listening'
@@ -157,9 +161,6 @@ export function PresenterPage() {
   const [analysis, setAnalysis] = useState<QuestionAnalysis | null>(null)
   const [quizResults, setQuizResults] = useState<PresenterQuizResults | null>(null)
   const [quizLoadFailure, setQuizLoadFailure] = useState<{ questionId: string; message: string } | null>(null)
-  // 圖上點選 answers are coordinates on the dispatched capture, and the panel
-  // never loads that capture for any other type, so it is fetched alongside.
-  const [hotspotImageUrl, setHotspotImageUrl] = useState<string | null>(null)
   const [analysisBusy, setAnalysisBusy] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
   const [exitTicketError, setExitTicketError] = useState('')
@@ -188,6 +189,9 @@ export function PresenterPage() {
   const [textDispatchDraft, setTextDispatchDraft] = useState('')
   const [textDispatchError, setTextDispatchError] = useState('')
   const [fileTransferOpen, setFileTransferOpen] = useState(false)
+  const [quizComposer, setQuizComposer] = useState<{ fileId?: string; settings?: CustomQuizSettings | null; targets?: string[] } | null>(null)
+  const [quizCapture, setQuizCapture] = useState<string | null>(null)
+  const [quizCaptureError, setQuizCaptureError] = useState('')
   const [plannedFileQuizSettings, setPlannedFileQuizSettings] = useState<CustomQuizSettings | null>(null)
   const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([])
   const [rawFileResponses, setRawFileResponses] = useState<FileResponse[]>([])
@@ -199,6 +203,7 @@ export function PresenterPage() {
   const [fileBusyId, setFileBusyId] = useState('')
   // Read by the polling timer, which must not overwrite a row mid-marking.
   const markingRef = useRef(false)
+  const gradingFiles = useRef(false)
   const [gradeProgress, setGradeProgress] = useState<{ done: number; total: number } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
@@ -219,7 +224,7 @@ export function PresenterPage() {
   // as 截圖派題 — a teacher with a textbook page on screen should not have to
   // save it as a file first — so the selection has to know which of the two
   // asked for it before it opens anything.
-  const [captureTarget, setCaptureTarget] = useState<'question' | 'listening' | 'picture' | 'reading'>('question')
+  const [captureTarget, setCaptureTarget] = useState<'question' | 'listening' | 'picture' | 'reading' | 'quiz'>('question')
   const [listeningCapture, setListeningCapture] = useState<File | null>(null)
   const [pictureCapture, setPictureCapture] = useState<File | null>(null)
   const [selectionRect, setSelectionRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
@@ -436,17 +441,7 @@ export function PresenterPage() {
       setAnalysis(((summaryData as AiSummary | null)?.output_json as QuestionAnalysis | undefined) || null)
       setWallComposition(((wallData as AiSummary | null)?.output_json as SentenceWallComposition | undefined) || null)
       const loadedQuestion = questionData as Question | null
-      if (loadedQuestion?.type === 'hotspot') {
-        const presenterToken = getPresenterToken(sessionId) || ''
-        if (presenterToken || hasOwnerKey()) {
-          const { data: hotspotData } = await supabase.functions.invoke('presenter-action', {
-            body: { action: 'get_hotspot_result', sessionId, presenterToken, questionId: targetQuestionId },
-          })
-          if (!activityFocus.accepts(snapshot)) return
-          setHotspotImageUrl((hotspotData as { imageUrl?: string | null } | null)?.imageUrl || null)
-        }
-        setAudioResponses([])
-      } else if (loadedQuestion?.type === 'custom_quiz') {
+      if (loadedQuestion?.type === 'custom_quiz') {
         const presenterToken = getPresenterToken(sessionId) || ''
         if (presenterToken || hasOwnerKey()) {
           const { data: quizData, error: quizError } = await supabase.functions.invoke('presenter-action', {
@@ -512,7 +507,6 @@ export function PresenterPage() {
     setQuizLoadFailure(null)
     setAnalysis(null)
     setWallComposition(null)
-    setHotspotImageUrl(null)
     void loadAll()
   }
 
@@ -591,11 +585,12 @@ export function PresenterPage() {
   }, [session?.id])
 
   const activeJoinSessionId = session?.id
-  const cachedJoinUrl = guoyuJoin ? null : session?.short_join_url
+  const localStudentPreview = fallbackJoinUrl.startsWith('http://127.0.0.1:')
+  const cachedJoinUrl = guoyuJoin || localStudentPreview ? null : session?.short_join_url
   useEffect(() => {
     if (!activeJoinSessionId) return
     setJoinUrl(cachedJoinUrl || fallbackJoinUrl)
-    if (cachedJoinUrl) return
+    if (cachedJoinUrl || localStudentPreview) return
 
     const presenterToken = getPresenterToken(activeJoinSessionId)
     if (!presenterToken) return
@@ -613,7 +608,7 @@ export function PresenterPage() {
     return () => {
       cancelled = true
     }
-  }, [activeJoinSessionId, cachedJoinUrl, fallbackJoinUrl, guoyuJoin])
+  }, [activeJoinSessionId, cachedJoinUrl, fallbackJoinUrl, guoyuJoin, localStudentPreview])
 
   const wallProjected = Boolean(window.lingoActDesktop && session?.sentence_wall_enabled && questions.some(item => item.id === session.current_question_id && item.type === 'short_answer' && item.teaching_mode !== 'reading_evidence'))
   const wasWallProjected = useRef(false)
@@ -627,11 +622,11 @@ export function PresenterPage() {
     if (!window.lingoActDesktop || !session?.id || selectionMode) return
     window.lingoActDesktop.setPresenterExpanded(
       wallProjected ? false
-        : controlsOpen || editorOpen || textDispatchOpen || settingsOpen || endClassConfirmOpen || closeConfirmOpen || fileTransferOpen || listeningOpen || pictureOpen || sentenceWallOpen || photoTaskOpen || readingOpen || writingProcessOpen,
+        : controlsOpen || editorOpen || textDispatchOpen || settingsOpen || endClassConfirmOpen || closeConfirmOpen || fileTransferOpen || Boolean(quizComposer) || listeningOpen || pictureOpen || sentenceWallOpen || photoTaskOpen || readingOpen || writingProcessOpen,
       settingsOpen,
       editorOpen || fileTransferOpen,
     )
-  }, [closeConfirmOpen, controlsOpen, editorOpen, endClassConfirmOpen, fileTransferOpen, listeningOpen, photoTaskOpen, pictureOpen, readingOpen, selectionMode, sentenceWallOpen, session?.id, wallProjected, settingsOpen, textDispatchOpen, writingProcessOpen])
+  }, [closeConfirmOpen, controlsOpen, editorOpen, endClassConfirmOpen, fileTransferOpen, listeningOpen, photoTaskOpen, pictureOpen, readingOpen, quizComposer, selectionMode, sentenceWallOpen, session?.id, wallProjected, settingsOpen, textDispatchOpen, writingProcessOpen])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !sessionId) return
@@ -1102,6 +1097,7 @@ export function PresenterPage() {
     setBusy(true)
     try {
       const supabase = requireSupabase()
+      const choiceSource = draft.inferOptions && file ? await fileDataUrl(file) : undefined
       // The crop can be an AI source even when the class never sees it.
       if (file && type === 'custom_quiz' && (draft.interaction || draft.sendScreenshot === false)) {
         const image = await fileDataUrl(file)
@@ -1117,6 +1113,7 @@ export function PresenterPage() {
           requestedCount: quizSettings?.requestedCount ?? null,
           requestedType: quizSettings?.requestedType || 'random',
           coaching: quizSettings?.coaching === true,
+          answerSeconds: draft.answerSeconds,
         }
         const { data, error } = await supabase.functions.invoke('presenter-action', { body })
         if (error) throw new Error(await edgeFunctionErrorMessage(error, t('captureSendFailed')))
@@ -1131,11 +1128,13 @@ export function PresenterPage() {
             sessionId,
             presenterToken,
             questionType: type,
+            choiceSource,
             options,
             allowMultiple,
             promptText,
             useOriginalPrompt: draft.useOriginalPrompt,
             gradeWrittenAnswer: draft.gradeWrittenAnswer,
+            audioAiGrading: draft.audioAiGrading,
             promptSuffix: draft.promptSuffix,
             prepareSeconds: draft.prepareSeconds,
             answerSeconds: draft.answerSeconds,
@@ -1183,6 +1182,7 @@ export function PresenterPage() {
           requestedCount: quizSettings?.requestedCount ?? null,
           requestedType: quizSettings?.requestedType || 'random',
           coaching: quizSettings?.coaching === true,
+          answerSeconds: draft.answerSeconds,
         } : {
           action: 'create_question', targetParticipantIds: draft.targetParticipantIds,
           sessionId,
@@ -1190,11 +1190,13 @@ export function PresenterPage() {
           screenshotId: prepared.screenshotId,
           storagePath: prepared.storagePath,
           questionType: type,
+          choiceSource,
           options,
           allowMultiple,
           promptText,
           useOriginalPrompt: draft.useOriginalPrompt,
           gradeWrittenAnswer: draft.gradeWrittenAnswer,
+          audioAiGrading: draft.audioAiGrading,
           promptSuffix: draft.promptSuffix,
           prepareSeconds: draft.prepareSeconds,
           answerSeconds: draft.answerSeconds,
@@ -1227,7 +1229,7 @@ export function PresenterPage() {
 
   async function captureWindowsScreen(
     preset: QuizRequestedType | null = null,
-    target: 'question' | 'listening' | 'picture' | 'reading' = 'question',
+    target: 'question' | 'listening' | 'picture' | 'reading' | 'quiz' = 'question',
     initialDraft: Partial<QuestionDraft> | null = null,
   ) {
     if (!window.lingoActDesktop) return
@@ -1250,7 +1252,9 @@ export function PresenterPage() {
     } catch {
       setSelectionMode(false)
       setCaptureSource(null)
-      setAnalysisError(classroomMessage(locale, 'screenCaptureUnavailable'))
+      const message = classroomMessage(locale, 'screenCaptureUnavailable')
+      if (target === 'quiz') setQuizCaptureError(message)
+      else setAnalysisError(message)
       setControlsOpen(true)
     }
   }
@@ -1287,7 +1291,7 @@ export function PresenterPage() {
     if (!context) throw new Error(t('captureSendFailed'))
     context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height)
 
-    const dataUrl = canvas.toDataURL('image/png')
+    const dataUrl = captureTarget === 'quiz' ? canvas.toDataURL('image/jpeg', 0.9) : canvas.toDataURL('image/png')
     const file = dataUrlToFile(dataUrl, `screen-selection-${Date.now()}.png`)
     setSelectionMode(false)
     setCaptureSource(null)
@@ -1295,7 +1299,11 @@ export function PresenterPage() {
     selectionStartRef.current = null
     selectionRectRef.current = null
     activeSelectionPointerId.current = null
-    if (captureTarget === 'listening') {
+    if (captureTarget === 'quiz') {
+      setQuizCapture(dataUrl)
+      setQuizCaptureError('')
+      setControlsOpen(true)
+    } else if (captureTarget === 'listening') {
       setListeningCapture(file)
     } else if (captureTarget === 'reading') {
       setReadingCapture(file)
@@ -1349,7 +1357,8 @@ export function PresenterPage() {
     setSelectionMode(false)
     setCaptureSource(null)
     setSelectionRect(null)
-    window.lingoActDesktop?.finishCaptureSelection(false)
+    if (captureTarget === 'quiz') setControlsOpen(true)
+    window.lingoActDesktop?.finishCaptureSelection(captureTarget === 'quiz')
   }
 
   function finishSelection(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1373,7 +1382,9 @@ export function PresenterPage() {
     setSelectionRect(rect)
     void cropCapture(rect).catch((error: unknown) => {
       cancelSelection()
-      setAnalysisError(error instanceof Error ? error.message : t('captureSendFailed'))
+      const message = error instanceof Error ? error.message : t('captureSendFailed')
+      if (captureTarget === 'quiz') setQuizCaptureError(message)
+      else setAnalysisError(message)
       setControlsOpen(true)
     })
   }
@@ -1382,6 +1393,12 @@ export function PresenterPage() {
     setAnalysisError('')
     setCaptureInitialDraft(draft)
     setEditorOpen(false)
+    if (draft.type === 'custom_quiz' && !draft.interaction && capturePreviewUrl
+      && !['writing', 'flashcard'].includes(draft.quizSettings?.requestedType || '')) {
+      openQuizComposer({ settings: { requestedCount: null, requestedType: 'random', direction: draft.promptText, coaching: false,
+        ...draft.quizSettings, answerSeconds: draft.answerSeconds }, targets: draft.targetParticipantIds }, capturePreviewUrl)
+      return
+    }
     try {
       if (draft.targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken: requirePresenterToken() }, groupText(locale, '請更新 Supabase 後再分組派送。'))
       await uploadQuestionScreenshot(captureFile, draft)
@@ -1482,6 +1499,30 @@ export function PresenterPage() {
     })
   }
 
+  async function gradePendingFiles(target: Question) {
+    if (gradingFiles.current) return
+    gradingFiles.current = true
+    try {
+      const unmarked = fileResponses.filter(item => item.question_id === target.id
+        && ['pending', 'failed'].includes(item.analysis_status))
+      const pending = target.wants_caption
+        ? unmarked.filter(item => item.caption?.trim() || item.caption_audio_duration_ms || item.caption_audio_url)
+        : [...new Map(unmarked.map(item => [item.participant_id, item])).values()]
+      for (const [index, item] of pending.entries()) {
+        setGradeProgress({ done: index, total: pending.length })
+        try {
+          await analyzeFileResponse(item.id, true)
+        } catch {
+          // The failure is recorded on the row itself; continue with the rest.
+        }
+      }
+    } finally {
+      gradingFiles.current = false
+      setGradeProgress(null)
+      await refreshFileResponses()
+    }
+  }
+
   async function analyzeQuestion() {
     if (!question) return
     const presenterToken = getPresenterToken(sessionId)
@@ -1493,29 +1534,7 @@ export function PresenterPage() {
     setAnalysisBusy(true)
     setAnalysisError('')
     try {
-      // The class picture is built from the individual marks, so whatever is
-      // still unmarked gets marked first. One request per student, not per file:
-      // a whole class in a single call would outlive the function that sent it.
-      // Work already paid for is skipped, and one unreadable photo stops nothing.
-      if (question.type === 'file_upload' || question.type === 'drawing') {
-        const unmarked = fileResponses.filter((item) => item.question_id === question.id
-          && ['pending', 'failed'].includes(item.analysis_status))
-        // Marking is per student, so a submission of three pages is one unit of
-        // work; counting pages would promise more presses than it makes.
-        const pending = [...new Set(unmarked.map((item) => item.participant_id))]
-          .map((participantId) => unmarked.find((item) => item.participant_id === participantId))
-          .filter((item): item is FileResponse => Boolean(item))
-        for (const [index, item] of pending.entries()) {
-          setGradeProgress({ done: index, total: pending.length })
-          try {
-            await analyzeFileResponse(item.id)
-          } catch {
-            // The failure is recorded on the row itself; the rest still gets marked.
-          }
-        }
-        setGradeProgress(null)
-        await refreshFileResponses()
-      }
+      if (question.type === 'file_upload' || question.type === 'drawing') await gradePendingFiles(question)
       const { data, error } = await requireSupabase().functions.invoke('analyze-question', {
         body: { sessionId, questionId: question.id, presenterToken },
       })
@@ -1703,6 +1722,9 @@ export function PresenterPage() {
     }
 
     switch (kind) {
+      case 'customQuiz':
+        openQuizComposer({ settings: planned ? { ...plannedQuizDraft(planned, goal, planned.quizType || 'random').quizSettings!, answerSeconds: planned.answerSeconds } : null })
+        return
       case 'reading':
         setControlsOpen(false)
         setReadingCapture(null)
@@ -1954,66 +1976,129 @@ export function PresenterPage() {
     setSharedFiles((data?.files || []) as SharedFile[])
   }, [sessionId])
 
-  // Same question type and the same result view as a screenshot quiz; only the
-  // material Gemini reads is different.
-  async function createFileQuiz(fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) {
+  function openQuizComposer(options: NonNullable<typeof quizComposer> = {}, image: string | null = null) {
+    setQuizCapture(image)
+    setQuizCaptureError('')
+    setQuizComposer(options)
+    setControlsOpen(true)
+    void refreshSharedFiles()
+  }
+
+  async function previewQuiz(input: CustomQuizSettings & { sharedFileId?: string; sourceImage?: string; quizSourceText?: string }) {
+    const result = await callPresenter({ action: 'preview_custom_quiz', sessionId, presenterToken: requirePresenterToken(), ...input }, t('quizCreateFailed'))
+    if (!result.draft) throw new Error(t('quizCreateFailed'))
+    return result.draft as QuizPreview
+  }
+
+  async function suggestOriginalExamAnswers(exam: OriginalExamPreview): Promise<QuizPreview> {
     const presenterToken = requirePresenterToken()
+    const pending = exam.draft.items.flatMap((item, index) => {
+      if (!originalExamNeedsAnswer(item)) return []
+      const { number, originalNumber, group } = exam.layout.items[index]
+      return [{ item, placement: { number, originalNumber, passage: group === null ? '' : exam.layout.groups[group].text.slice(0, 20000) } }]
+    })
+    const batches = []
+    for (let start = 0; start < pending.length; start += 20) {
+      const batch = pending.slice(start, start + 20)
+      batches.push(callPresenter({ action: 'suggest_original_exam_answers', sessionId, presenterToken,
+        fileId: exam.draft.sourceFileId, draft: { ...exam.draft, items: batch.map(entry => entry.item) },
+        placements: batch.map(entry => entry.placement),
+      }, t('quizCreateFailed')))
+    }
+    const results = await Promise.allSettled(batches)
+    const suggestions = new Map<string, Pick<QuizPreviewItem, 'accepted_answers' | 'rubric'>>()
+    for (const result of results) {
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value.answers)) continue
+      for (const answer of result.value.answers) suggestions.set(answer.number, answer)
+    }
+    return { ...exam.draft, items: exam.draft.items.map((item, index) => {
+      const answer = suggestions.get(exam.layout.items[index].number)
+      return originalExamNeedsAnswer(item) && answer ? {
+        ...item, accepted_answers: answer.accepted_answers, rubric: answer.rubric, checkKey: false, aiAnswered: true,
+      } : item
+    }) }
+  }
+
+  async function publishQuiz(draft: QuizPreview, answerSeconds: number | null, targetParticipantIds?: string[], material?: QuizPublishMaterial) {
+    const presenterToken = requirePresenterToken()
+    if (material && 'originalExam' in material) {
+      const pages = []
+      for (const page of material.originalExam.pages) {
+        const prepared = await callPresenter({
+          action: 'prepare_original_exam_page', sessionId, presenterToken, draftId: draft.id, page: page.number,
+        }, t('fileUploadPrepareFailed'))
+        const { storagePath, uploadToken } = prepared
+        if (typeof storagePath !== 'string') throw new Error(t('fileUploadPrepareFailed'))
+        if (typeof uploadToken === 'string') {
+          const file = dataUrlToFile(page.image, `exam-page-${page.number}.jpg`)
+          const { error } = await requireSupabase().storage.from('lingoact-screenshots')
+            .uploadToSignedUrl(storagePath, uploadToken, file, { contentType: 'image/jpeg' })
+          if (error) throw error
+        }
+        pages.push({ ...page, image: storagePath })
+      }
+      const result = await callPresenter({
+        action: 'publish_original_exam', sessionId, presenterToken, draft, answerSeconds, targetParticipantIds,
+        originalExam: { ...material.originalExam, pages }, collectOnly: material.collectOnly, automaticPoints: true,
+      }, t('quizCreateFailed'))
+      if (!result.question) throw new Error(t('questionCreateFailed'))
+      setQuizComposer(null)
+      showDispatchedQuestion(result.question as Question)
+      return
+    }
+    const result = await callPresenter({
+      action: material ? 'publish_custom_quiz_with_material' : 'publish_custom_quiz',
+      sessionId, presenterToken, draft, answerSeconds, targetParticipantIds, ...material,
+    }, t('quizCreateFailed'))
+    if (!result.question) throw new Error(t('questionCreateFailed'))
+    setQuizComposer(null)
+    showDispatchedQuestion(result.question as Question)
+  }
+
+  async function loadOriginalExam(fileId: string) {
+    const result = await callPresenter({
+      action: 'get_original_exam_pdf', sessionId, fileId, presenterToken: requirePresenterToken(),
+    }, t('quizCreateFailed'))
+    if (typeof result.url !== 'string') throw new Error(t('quizCreateFailed'))
+    const response = await fetch(result.url)
+    if (!response.ok) throw new Error(t('quizCreateFailed'))
+    return response.arrayBuffer()
+  }
+
+  async function uploadTeacherFile(file: File): Promise<SharedFile> {
+    const presenterToken = requirePresenterToken()
+    const prepared = await callPresenter({
+      action: 'prepare_shared_file_upload', sessionId, presenterToken,
+      fileName: file.name, fileSize: file.size, privateSource: true,
+    }, t('fileUploadPrepareFailed'))
+    if (prepared.bucket !== 'lingoact-teacher-files') throw new Error(handoffText(locale, 'backendUpdateNeeded'))
+    const { error } = await requireSupabase().storage.from(prepared.bucket)
+      .uploadToSignedUrl(prepared.storagePath as string, prepared.uploadToken as string, file, {
+        contentType: file.type || 'application/octet-stream', upsert: false,
+      })
+    if (error) throw error
+    const result = await callPresenter({
+      action: 'submit_shared_file', sessionId, presenterToken, storagePath: prepared.storagePath,
+      fileName: file.name, mimeType: file.type, fileSize: file.size, privateSource: true,
+    }, t('uploadFailed'))
+    if (!result.file) throw new Error(t('uploadFailed'))
+    return result.file as SharedFile
+  }
+
+  async function shareFiles(files: File[]) {
     setBusy(true)
     try {
-      if (targetParticipantIds) await callPresenter({ action: 'check_group_dispatch', sessionId, presenterToken }, groupText(locale, '請更新 Supabase 後再分組派送。'))
-      const data = await callPresenter({
-        action: 'create_custom_quiz',
-        targetParticipantIds,
-        sessionId,
-        presenterToken,
-        sharedFileId: fileId,
-        direction: settings.direction,
-        requestedCount: settings.requestedCount,
-        requestedType: settings.requestedType,
-        coaching: settings.coaching,
-      }, t('quizCreateFailed'))
-      if (!data.question) throw new Error(t('questionCreateFailed'))
-      showDispatchedQuestion(data.question as Question)
-      setFileTransferOpen(false)
+      for (const file of files) await uploadTeacherFile(file)
+      await refreshSharedFiles()
     } finally {
       setBusy(false)
     }
   }
 
-  async function shareFiles(files: File[]) {
+  async function setSharedFileDownload(fileId: string, downloadable: boolean) {
     const presenterToken = requirePresenterToken()
-    const supabase = requireSupabase()
-    setBusy(true)
-    try {
-      for (const file of files) {
-        const prepared = await callPresenter({
-          action: 'prepare_shared_file_upload',
-          sessionId,
-          presenterToken,
-          fileName: file.name,
-          fileSize: file.size,
-        }, t('fileUploadPrepareFailed'))
-        const { error: uploadError } = await supabase.storage
-          .from('lingoact-files')
-          .uploadToSignedUrl(prepared.storagePath as string, prepared.uploadToken as string, file, {
-            contentType: file.type || 'application/octet-stream',
-            upsert: false,
-          })
-        if (uploadError) throw uploadError
-        await callPresenter({
-          action: 'submit_shared_file',
-          sessionId,
-          presenterToken,
-          storagePath: prepared.storagePath,
-          fileName: file.name,
-          mimeType: file.type,
-          fileSize: file.size,
-        }, t('uploadFailed'))
-      }
-      await refreshSharedFiles()
-    } finally {
-      setBusy(false)
-    }
+    await callPresenter({ action: 'set_shared_file_download', sessionId, presenterToken, fileId, downloadable }, t('uploadFailed'))
+    await refreshSharedFiles()
   }
 
   async function deleteSharedFile(fileId: string) {
@@ -2086,19 +2171,22 @@ export function PresenterPage() {
 
   // One press marks the student, not the file: the backend reads all the pages
   // they sent together and returns every row it touched.
-  async function analyzeFileResponse(responseId: string) {
+  async function analyzeFileResponse(responseId: string, onlyPending = false) {
     const presenterToken = requirePresenterToken()
     setFileBusyId(responseId)
     markingRef.current = true
     try {
       const data = await callPresenter({
-        action: 'analyze_file_response', sessionId, presenterToken, responseId,
+        action: 'analyze_file_response', sessionId, presenterToken, responseId, onlyPending,
       }, t('aiMarkFailed'))
       const updated = (data.responses as FileResponse[] | undefined)
         || (data.response ? [data.response as FileResponse] : [])
       if (updated.length) {
         const byId = new Map(updated.map((item) => [item.id, item]))
-        setRawFileResponses((current) => current.map((item) => byId.get(item.id) || item))
+        setRawFileResponses((current) => current.map((item) => {
+          const response = byId.get(item.id)
+          return response ? { ...item, ...response } : item
+        }))
       }
       return updated
     } finally {
@@ -2271,15 +2359,20 @@ export function PresenterPage() {
   const compactWorkspace = Boolean(window.lingoActDesktop && controlsOpen && !selectionMode)
   const waitingForQuiz = workspaceView === 'current' && question?.id === session.current_question_id
     && question?.type === 'custom_quiz' && !currentQuizResults?.quiz
-  const followUp = question && (question.type !== 'custom_quiz' || currentQuizResults?.quiz) && <TeachingCyclePanel key={question.id} question={question} sessionId={sessionId}
+  const resultsVisible = workspaceView === 'current'
+    || (workspaceView === 'history' && selectedQuestionId !== session.current_question_id)
+  const followUp = resultsVisible && question && (question.type !== 'custom_quiz' || currentQuizResults?.quiz) && <TeachingCyclePanel key={question.id} question={question} sessionId={sessionId}
     presenterToken={getPresenterToken(sessionId) || ''} participants={sortedByJoinedAt(participants)}
     active={session.status === 'active'} onDispatched={showDispatchedQuestion} />
   const currentQuestion = questions.find(item => item.id === session.current_question_id) || null
   const showRaisedHands = APP_PROFILE.id !== 'full' && workspaceView !== 'activities' && raisedCount > 0
   const raisedHands = showRaisedHands && <button type="button" className="roster-hand" title={t('lowerAllHands')} onClick={() => void lowerHands()}>✋ {raisedCount}</button>
   const classActive = session.status === 'active'
-  const nextActivity = workspaceView === 'current' && (
-    <button className="workspace-next" type="button" onClick={() => navigateWorkspace('activities')}>{w.next}</button>
+  const workspaceFooter = (followUp || workspaceView === 'current') && (
+    <footer className="workspace-footer">
+      {followUp}
+      {workspaceView === 'current' && <button className="workspace-next" type="button" onClick={() => navigateWorkspace('activities')}>{w.next}</button>}
+    </footer>
   )
 
   return (
@@ -2290,8 +2383,12 @@ export function PresenterPage() {
         <aside className="qr-floating">
           <QRCodePanel
             joinUrl={joinUrl}
-            onCollapse={compactWorkspace ? () => setControlsOpen(false) : undefined}
-            linkable={guoyuJoin}
+            onProject={window.lingoActDesktop?.openJoinDisplay ? () => {
+              void window.lingoActDesktop?.openJoinDisplay(joinUrl, locale).catch((error: unknown) => {
+                setAnalysisError(error instanceof Error ? error.message : String(error))
+              })
+            } : undefined}
+            linkable={guoyuJoin || localStudentPreview}
             onClose={window.lingoActDesktop ? () => setCloseConfirmOpen(true) : undefined}
             onMinimize={window.lingoActDesktop ? () => window.lingoActDesktop?.minimize() : undefined}
             qrInteractionProps={{
@@ -2321,6 +2418,7 @@ export function PresenterPage() {
           </button>)}
           {compactWorkspace && raisedHands}
         </nav>
+        <div className="workspace-content">
         {!compactWorkspace && APP_PROFILE.id !== 'full' && workspaceView !== 'activities' && <div className="assignment-menu-status">
           {raisedHands}
           <AssignmentProgress active={classActive} question={currentQuestion} />
@@ -2348,6 +2446,7 @@ export function PresenterPage() {
           onCapturePronunciation={window.lingoActDesktop ? () => openActivity('pronunciation') : undefined}
           onCaptureOral={window.lingoActDesktop ? () => openActivity('oralResponse') : undefined}
           onCaptureDrawing={window.lingoActDesktop ? () => openActivity('drawing') : undefined}
+          onOpenCustomQuiz={() => openActivity('customQuiz')}
           onOpenPicture={() => openActivity('pictureTalk')}
           onOpenPictureWriting={() => openActivity('storyOrdering')}
           exitTicketError={uiText(exitTicketError)}
@@ -2380,9 +2479,8 @@ export function PresenterPage() {
           onSelect={selectQuestion}
         />
         </div>
-        <div className="presenter-results" hidden={workspaceView === 'activities' || (workspaceView === 'history' && selectedQuestionId === session.current_question_id)}>
+        <div className="presenter-results" hidden={!resultsVisible}>
         {dispatchWarning && workspaceView === 'current' && <p className="panel" role="status">{uiText(dispatchWarning)}</p>}
-        {followUp}
         {question?.listening_clip_id && <button className="ghost-button" type="button" onClick={() => {
           setReuseListeningClipId(question.listening_clip_id)
           setListeningOpen(true)
@@ -2413,7 +2511,6 @@ export function PresenterPage() {
           showStudentPrompt={['en', 'huayu', 'putonghua', 'ja'].includes(session.teaching_language || '')}
           showRecordingClock={compactWorkspace && workspaceView === 'current' && classActive && question?.id === currentQuestion?.id}
           anonymousEnabled={session.anonymous_enabled}
-          screenshotUrl={hotspotImageUrl}
           analysis={analysis}
           analysisBusy={analysisBusy}
           analysisError={uiText(analysisError)}
@@ -2429,6 +2526,11 @@ export function PresenterPage() {
           onAnalyze={analyzeQuestion}
           onStopQuestion={stopQuestion}
           onResumeQuestion={resumeQuestion}
+          onScoreRecording={async (responseId, score) => {
+            await callPresenter({ action: 'score_recording_manually', sessionId, presenterToken: requirePresenterToken(), responseId, score }, t('aiMarkFailed'))
+            await loadAll()
+          }}
+          onGradePending={question ? () => void gradePendingFiles(question) : undefined}
           onAnalyzeFile={(responseId) => void analyzeFileResponse(responseId).catch((error) => {
             setAnalysisError(error instanceof Error ? error.message : t('aiMarkFailed'))
           })}
@@ -2461,10 +2563,11 @@ export function PresenterPage() {
           />
         )}
         </div>
-        {!compactWorkspace && nextActivity}
+        </div>
+        {!compactWorkspace && workspaceFooter}
       </aside>
       )}
-      {compactWorkspace && nextActivity && <footer className="workspace-footer">{nextActivity}</footer>}
+      {compactWorkspace && workspaceFooter}
       </div>
       {!window.lingoActDesktop && session.captions_enabled && (
         <LiveCaptionOverlay
@@ -2557,6 +2660,17 @@ export function PresenterPage() {
           onPictureTalk={() => { setPlannedActivity(null); setEditorOpen(false); setPictureInitialMode('spoken'); setPictureCapture(captureFile); setPictureOpen(true) }}
         />
       )}
+      {quizComposer && (
+        <CustomQuizComposer capturedImage={quizCapture} captureError={quizCaptureError}
+          files={sharedFiles} initialFileId={quizComposer.fileId} initialSettings={quizComposer.settings}
+          levelFramework={session.level_framework ?? null} levelCode={session.level_code ?? null}
+          initialTargets={quizComposer.targets} captureSelecting={selectionMode}
+          roster={{ sessionId, participants, manual: session.classroom_groups }}
+          canCapture={Boolean(window.lingoActDesktop)}
+          onCapture={() => { setQuizCaptureError(''); void captureWindowsScreen(null, 'quiz') }}
+          onClose={() => setQuizComposer(null)} onUpload={uploadTeacherFile}
+          onPreview={previewQuiz} onPublish={publishQuiz} onLoadExam={loadOriginalExam} onSuggestExamAnswers={suggestOriginalExamAnswers} />
+      )}
       {fileTransferOpen && (
         <FileTransferModal
           groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
@@ -2564,13 +2678,13 @@ export function PresenterPage() {
           collectQuestion={collectQuestion}
           fileBusyId={fileBusyId}
           fileResponses={collectFileResponses}
-          initialQuizSettings={plannedFileQuizSettings}
           sharedFiles={sharedFiles}
           onAnalyzeResponse={async (responseId) => { await analyzeFileResponse(responseId) }}
           onClose={() => setFileTransferOpen(false)}
           onDeleteSharedFile={deleteSharedFile}
+          onSetSharedFileDownload={setSharedFileDownload}
           onRefreshResponses={refreshFileResponses}
-          onCreateFileQuiz={createFileQuiz}
+          onOpenFileQuiz={fileId => { setFileTransferOpen(false); openQuizComposer({ fileId, settings: plannedFileQuizSettings }) }}
           onShareFiles={shareFiles}
           onStartCollect={startFileCollect}
           onStopCollect={stopFileCollect}

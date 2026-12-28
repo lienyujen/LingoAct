@@ -48,9 +48,23 @@ test('an update requires the published size and digest before installation', asy
 })
 
 test('backend work is selected by the installed revision rather than desktop version', () => {
+  const originalExamLayout = '原卷圖文題組與配分'
+  const originalExamFeedback = '原卷學生總評'
+  const originalSurvey = '原問卷照派'
+  const localizedQuiz = '多語測驗及程度設定'
   assert.deepEqual(backendUpdatePlan(0), {
-    functions: ['presenter-action', 'participant-action'], schema: false, features: ['拍照描述', '自訂測驗'],
+    functions: ['presenter-action', 'participant-action', 'analyze-question', 'analyze-session'], schema: true,
+    features: ['拍照描述', '自訂測驗', '口語表達', '圖上點選', '分組加分', '檔案分享', '問卷', '同名裝置重新合併', '自訂測驗預覽', '自訂測驗素材', '原卷重派', '混合題型與出題方向', '原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz],
   })
+  assert.deepEqual(backendUpdatePlan(3), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: true, features: ['自訂測驗預覽', '自訂測驗素材', '原卷重派', '混合題型與出題方向', '原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(4), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: true, features: ['自訂測驗素材', '原卷重派', '混合題型與出題方向', '原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(5), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: true, features: ['原卷重派', '混合題型與出題方向', '原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(6), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: false, features: ['混合題型與出題方向', '原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(7), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: false, features: ['原卷 AI 補答', originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(8), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: false, features: [originalExamLayout, originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(9), { functions: ['participant-action', 'presenter-action', 'analyze-session'], schema: false, features: [originalExamFeedback, originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(10), { functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: false, features: [originalSurvey, localizedQuiz] })
+  assert.deepEqual(backendUpdatePlan(11), { functions: ['presenter-action', 'participant-action'], schema: false, features: [localizedQuiz] })
   const upToDate = { functions: [], schema: false, features: [] }
   assert.deepEqual(backendUpdatePlan(backendRevision), upToDate)
   assert.deepEqual(backendUpdatePlan(backendRevision + 1), upToDate)
@@ -95,6 +109,11 @@ test('backend update uses the selected project and records its version only afte
       supabaseManagement: async (request) => {
         assert.equal(request.token, 'fixture-token')
         assert.equal(request.method, 'POST')
+        if (request.path.endsWith('/database/query')) {
+          calls.push('schema')
+          return { ok: true, status: 200, body: '[]' }
+        }
+        if (request.path.endsWith('/cli/login-role')) return { ok: true, status: 200, body: '{}' }
         assert.match(request.path, new RegExp(`^/v1/projects/${ref}/functions/deploy\\?slug=`))
         const slug = request.path.split('slug=')[1]
         calls.push(slug)
@@ -111,10 +130,10 @@ test('backend update uses the selected project and records its version only afte
     assert.equal(deployableFunctions.at(-1), 'backend-update-status')
     await assert.rejects(updateBackend(config, 'fixture-token', () => {}), /Permission denied/)
     assert.equal(installed, 0)
-    assert.deepEqual(calls.splice(0), ['presenter-action', 'participant-action'])
+    assert.deepEqual(calls.splice(0), ['schema', 'presenter-action', 'participant-action'])
     failParticipant = false
     await updateBackend(config, 'fixture-token', () => {})
-    assert.deepEqual(calls.splice(0), ['presenter-action', 'participant-action', 'backend-update-status'])
+    assert.deepEqual(calls.splice(0), ['schema', 'presenter-action', 'participant-action', 'analyze-question', 'analyze-session', 'backend-update-status'])
     await updateBackend(config, 'fixture-token', () => {})
     assert.deepEqual(calls, [])
   } finally {

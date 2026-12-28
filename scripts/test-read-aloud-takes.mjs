@@ -1,3 +1,4 @@
+import { handoffText } from '../src/lib/handoffText.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -14,8 +15,8 @@ function component(file,dependencies){const source=readFileSync(file,'utf8'),exp
 const pronunciationFeedback = component('src/components/PronunciationFeedback.tsx', {'../lib/classroomMessages': { classroomMessage, readAloudFocusLabel }}).PronunciationFeedback
 const Player=()=>null
 const comparison=component('src/components/RecordingComparison.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, '../lib/classroomMessages':{classroomMessage},'./RecordingPlayer':{RecordingPlayer:Player}}).RecordingComparison
-const oralFeedback=component('src/components/MandarinOralFeedback.tsx',{'../lib/classroomMessages':{classroomMessage}}).MandarinOralFeedback
-const recorder=component('src/components/AudioRecorder.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, './MandarinOralFeedback':{MandarinOralFeedback:oralFeedback},'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
+const oralFeedback=component('src/components/OralTaskFeedback.tsx',{'../lib/classroomMessages':{classroomMessage}}).OralTaskFeedback
+const recorder=component('src/components/AudioRecorder.tsx',{'./PronunciationFeedback': { PronunciationFeedback: pronunciationFeedback }, './OralTaskFeedback':{OralTaskFeedback:oralFeedback},'../lib/handoffText':{handoffText},'../../supabase/functions/_shared/recording-limits':{recordingLimitMs},'@phosphor-icons/react':{ArrowCounterClockwise:()=>null,Microphone:()=>null,StopCircle:()=>null},'./RecordingComparison':{RecordingComparison:comparison},'../lib/classroomMessages':{classroomMessage},'../lib/uiText':{uiText:x=>x},'./RecordingPlayer':{RecordingPlayer:Player},'../lib/audio':{},'../lib/participantI18n':{participantText:(_l,key)=>key},'../lib/localizedContent':{localizedFields:()=>null}}).AudioRecorder
 const analysis={score:82,summary:'发音清楚。',strengths:['声调正确。'],improvements:['注意语速。'],transcript:'你好。',detected_language:'zh',relevance:'切题',clarity:'清楚',completeness:'完整'}
 const response={id:'first',analysis_status:'success',analysis_json:analysis,score:82,attempt_number:1,duration_ms:2000}
 const render=(type='pronunciation',status='active',value=response)=>renderToStaticMarkup(createElement(recorder,{busy:false,question:{id:'q',type,status},response:value,onSubmit:async()=>{},onDiscard:async()=>{},locale:'zh-CN'}))

@@ -4,6 +4,7 @@ import type { QuizRequestedType } from '../types'
 type Props = {
   count: string
   direction: string
+  directionRequired?: boolean
   quizType: QuizRequestedType
   // 寫作教練 only: whether students may take a draft to the coach before sending.
   coaching: boolean
@@ -18,6 +19,7 @@ type Props = {
 export function CustomQuizFields({
   count,
   direction,
+  directionRequired = true,
   quizType,
   coaching,
   onCountChange,
@@ -59,7 +61,7 @@ export function CustomQuizFields({
         {writing ? t('writingDirection') : flashcard ? t('cardDirection') : t('quizDirection')}
         <textarea
           maxLength={2000}
-          required
+          required={directionRequired}
           rows={4}
           value={direction}
           placeholder={writing

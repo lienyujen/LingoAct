@@ -15,7 +15,7 @@ export const SKILL_TABS: SkillTab[] = ['listen', 'speak', 'read', 'write']
 export type ActivityId =
   | 'listeningStudio' | 'flashcards' | 'pronunciation' | 'oralResponse'
   | 'pictureTalk' | 'photoTask' | 'ordering' | 'matching' | 'reading'
-  | 'storyOrdering' | 'sentenceWall' | 'writingCoach' | 'drawing'
+  | 'storyOrdering' | 'sentenceWall' | 'writingCoach' | 'drawing' | 'customQuiz'
 
 // An activity appears under a skill only when a teacher who came looking for
 // that skill would be glad to land on it. Most practise more than one — the
@@ -32,9 +32,7 @@ export type Activity = {
 }
 
 export const ACTIVITIES: Activity[] = [
-  // First under 讀, because a passage written for the class's own level is the
-  // thing a reading lesson is; also under 聽, because the same passage read
-  // aloud is a listening lesson without being a second activity.
+  { id: 'customQuiz', label: 'typeCustomQuiz', Icon: ListNumbers, skills: { read: 'core' } },
   { id: 'reading', label: 'readingActivity', Icon: BookOpen, skills: { read: 'core', listen: 'also' } },
   { id: 'listeningStudio', label: 'listeningStudio', Icon: Headphones, skills: { listen: 'core', speak: 'also' } },
   { id: 'flashcards', label: 'flashcards', Icon: Cards, skills: { listen: 'core', read: 'also' } },
@@ -47,7 +45,7 @@ export const ACTIVITIES: Activity[] = [
   { id: 'storyOrdering', label: 'storyOrdering', Icon: SortAscending, skills: { write: 'core', read: 'also' } },
   { id: 'sentenceWall', label: 'sentenceWall', Icon: Notepad, skills: { write: 'core' } },
   { id: 'writingCoach', label: 'writingCoach', Icon: PencilLine, skills: { write: 'core' } },
-  { id: 'drawing', label: 'typeDrawing', Icon: Pen, skills: { write: 'core', read: 'also' } },
+  { id: 'drawing', label: 'typeDrawing', Icon: Pen, skills: { write: 'core' } },
 ]
 
 // An edition may narrow and reorder a tab; most do not, and then the shared

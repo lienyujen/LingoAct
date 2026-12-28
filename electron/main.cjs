@@ -101,7 +101,7 @@ function taskbarIconPath() {
   }
 }
 const APP_RELAUNCH_ICON_PATH = taskbarIconPath()
-const CONTROL_COLLAPSED = { width: 194, height: 282 }
+const CONTROL_COLLAPSED = { width: 194, height: 242 }
 const CONTROL_EXPANDED = { width: 420, height: 760 }
 const CONTROL_WITH_SETTINGS = { width: 1100, height: 760 }
 const WINDOW_MARGIN = 12
@@ -204,7 +204,7 @@ function createWindow() {
   })
 
   mainWindow.once('ready-to-show', () => {
-    if (!isSmokeTest) mainWindow?.show()
+    if (!isSmokeTest && !overlayVisibilitySuppressed) mainWindow?.show()
   })
 
   applyTaskbarIdentity(mainWindow)
@@ -259,13 +259,14 @@ function reinforcePresenterTopmost() {
     || mainWindow.isMinimized()
     || !mainWindow.isVisible()
     || reportWindow
+    || (quizReviewWindow && !quizReviewWindow.isDestroyed())
   ) return
   mainWindow.setAlwaysOnTop(true, TOPMOST_LEVEL, CONTROL_RELATIVE_LEVEL)
   mainWindow.moveTop()
 }
 
 function bringControlToFront(focus = false) {
-  if (!mainWindow || mainWindow.isDestroyed() || reportWindow) return
+  if (!mainWindow || mainWindow.isDestroyed() || reportWindow || (quizReviewWindow && !quizReviewWindow.isDestroyed())) return
 
   if (mainWindow.isMinimized()) mainWindow.restore()
   if (focus) mainWindow.show()
@@ -577,9 +578,32 @@ function createWordCloudWindow(sessionId) {
   })
 }
 
-function createCustomQuizReviewWindow(sessionId, questionId, route = 'custom-quiz-review') {
+function createCustomQuizReviewWindow(sessionId, questionId, route = 'custom-quiz-review', query = '') {
+  const title = route === 'reading-review' ? APP_PROFILE.displayName
+    : APP_PROFILE_ID === 'japanese' ? 'LingoAct クイズの回答' : 'LingoAct 自訂測驗檢視'
+  createDetailWindow(`/${route}/${sessionId}/${questionId}${query}`, title)
+}
+
+function createDetailWindow(route, title, projection = false) {
+  const workArea = displayForBounds(safeBounds(mainWindow)).workArea
+  const width = Math.round(workArea.width * 0.8)
+  const height = Math.round(workArea.height * 0.8)
+  const bounds = projection ? fitAndCentre(workArea, width, height)
+    : fitAndCentre(workArea, Math.max(800, width), Math.max(600, height), 12)
+  const minWidth = projection ? 0 : 760
+  const minHeight = projection ? 0 : 520
+  const loadDetail = (window) => {
+    void loadAppRoute(window, route).catch((error) => {
+      if (error?.code === 'ERR_ABORTED' || window.isDestroyed()) return
+      writeDiagnostic({ event: 'detail-window-load-failed', message: error?.message })
+      window.close()
+    })
+  }
   if (quizReviewWindow && !quizReviewWindow.isDestroyed()) {
-    loadAppRoute(quizReviewWindow, `/${route}/${sessionId}/${questionId}`)
+    quizReviewWindow.setTitle(title)
+    quizReviewWindow.setMinimumSize(minWidth, minHeight)
+    quizReviewWindow.setBounds(bounds)
+    loadDetail(quizReviewWindow)
     if (quizReviewWindow.isMinimized()) quizReviewWindow.restore()
     quizReviewWindow.show()
     quizReviewWindow.moveTop()
@@ -587,31 +611,21 @@ function createCustomQuizReviewWindow(sessionId, questionId, route = 'custom-qui
     return
   }
 
-  const targetDisplay = displayForBounds(safeBounds(mainWindow))
-  const workArea = targetDisplay.workArea
-  const width = Math.max(800, Math.round(workArea.width * 0.8))
-  const height = Math.max(600, Math.round(workArea.height * 0.8))
-  const x = workArea.x + Math.round((workArea.width - width) / 2)
-  const y = workArea.y + Math.round((workArea.height - height) / 2)
-
   overlayVisibilitySuppressed = true
   overlayWindow?.hide()
   mainWindow?.hide()
 
   const nextQuizReviewWindow = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    minWidth: 760,
-    minHeight: 520,
+    ...bounds,
+    minWidth,
+    minHeight,
     frame: false,
     show: false,
     resizable: true,
     maximizable: true,
     alwaysOnTop: true,
     backgroundColor: '#f7f8fb',
-    title: route === 'reading-review' ? 'LingoAct' : APP_PROFILE_ID === 'japanese' ? 'LingoAct クイズの回答' : 'LingoAct 自訂測驗檢視',
+    title,
     icon: APP_WINDOW_ICON_PATH,
     webPreferences: {
       contextIsolation: true,
@@ -624,7 +638,10 @@ function createCustomQuizReviewWindow(sessionId, questionId, route = 'custom-qui
   applyTaskbarIdentity(nextQuizReviewWindow)
   configureWebContents(nextQuizReviewWindow)
   nextQuizReviewWindow.setAlwaysOnTop(true, TOPMOST_LEVEL, QUIZ_REVIEW_RELATIVE_LEVEL)
-  loadAppRoute(nextQuizReviewWindow, `/${route}/${sessionId}/${questionId}`)
+  loadDetail(nextQuizReviewWindow)
+  nextQuizReviewWindow.webContents.on('render-process-gone', () => {
+    if (!nextQuizReviewWindow.isDestroyed()) nextQuizReviewWindow.close()
+  })
   nextQuizReviewWindow.once('ready-to-show', () => {
     nextQuizReviewWindow.show()
     nextQuizReviewWindow.moveTop()
@@ -664,13 +681,15 @@ function setControlBounds(expanded, snapToTopRight = false, settingsOpen = false
   const current = lastControlBounds || safeBounds(mainWindow) || screen.getPrimaryDisplay().workArea
   const display = displayForBounds(current)
   const workArea = display.workArea
+  const width = Math.min(size.width, workArea.width - WINDOW_MARGIN * 2)
+  const height = Math.min(size.height, workArea.height - WINDOW_MARGIN * 2)
   const right = snapToTopRight ? workArea.x + workArea.width - WINDOW_MARGIN : current.x + current.width
-  const x = clamp(right - size.width, workArea.x + WINDOW_MARGIN, workArea.x + workArea.width - size.width - WINDOW_MARGIN)
+  const x = clamp(right - width, workArea.x + WINDOW_MARGIN, workArea.x + workArea.width - width - WINDOW_MARGIN)
   const y = snapToTopRight
     ? workArea.y + WINDOW_MARGIN
-    : clamp(current.y, workArea.y + WINDOW_MARGIN, workArea.y + workArea.height - size.height - WINDOW_MARGIN)
+    : clamp(current.y, workArea.y + WINDOW_MARGIN, workArea.y + workArea.height - height - WINDOW_MARGIN)
 
-  const bounds = { x, y, ...size }
+  const bounds = { x, y, width, height }
   mainWindow.setBounds(bounds, true)
   lastControlBounds = bounds
 }
@@ -889,10 +908,22 @@ ipcMain.handle('window:open-hotspot-review', (_event, sessionId, questionId) => 
   requireUuid(questionId, 'question')
   createCustomQuizReviewWindow(sessionId, questionId, 'hotspot-review')
 })
-ipcMain.handle('window:open-submission-review', (_event, sessionId, questionId) => {
+ipcMain.handle('window:open-join-display', (event, joinUrl, locale) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+    || event.senderFrame !== event.sender.mainFrame
+    || !/^#\/presenter\/[a-f\d-]{36}(?:\?|$)/i.test(new URL(event.sender.getURL()).hash)) return
+  const url = typeof joinUrl === 'string' && joinUrl.length <= 2048 ? URL.parse(joinUrl) : null
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid classroom join URL.')
+  const search = new URLSearchParams({ url: url.href, locale: typeof locale === 'string' ? locale : '' })
+  createDetailWindow('/join-display?' + search, APP_PROFILE.displayName, true)
+})
+
+ipcMain.handle('window:open-submission-review', (_event, sessionId, questionId, responseId) => {
   requireUuid(sessionId)
   requireUuid(questionId, 'question')
-  createCustomQuizReviewWindow(sessionId, questionId, 'submission-review')
+  if (responseId) requireUuid(responseId, 'response')
+  const query = responseId ? '?' + new URLSearchParams({ responseId }) : ''
+  createCustomQuizReviewWindow(sessionId, questionId, 'submission-review', query)
 })
 ipcMain.handle('window:open-board-review', (_event, sessionId, questionId) => {
   requireUuid(sessionId)

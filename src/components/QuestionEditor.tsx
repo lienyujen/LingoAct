@@ -1,3 +1,4 @@
+import { handoffText } from '../lib/handoffText'
 import { GroupDispatchPicker, type GroupDispatchRoster } from './GroupDispatchPicker'
 import { MAX_RECORDING_SECONDS } from '../../supabase/functions/_shared/recording-limits'
 import { asksForTranslation, splitWrittenAssessmentPrompt } from '../../supabase/functions/_shared/written-assessment'
@@ -34,6 +35,8 @@ export type QuestionDraft = {
   allowMultiple: boolean
   promptText: string
   gradeWrittenAnswer?: boolean
+  audioAiGrading?: boolean
+  inferOptions?: boolean
   useOriginalPrompt?: boolean
   promptSuffix?: string
   quizSettings?: CustomQuizSettings
@@ -128,12 +131,13 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizDirection, setQuizDirection] = useState('')
   const [quizCoaching, setQuizCoaching] = useState(false)
+  const [audioAiGrading, setAudioAiGrading] = useState(true)
   const [prepareSeconds, setPrepareSeconds] = useState<number | null>(null)
   const [answerSeconds, setAnswerSeconds] = useState<number | null>(null)
   const [interaction, setInteraction] = useState<InteractionDraft>({ kind: 'ordering', items: [], tiles: [], sentenceMode: false, hasAnswer: true, shareScreenshot: false })
   // Ticked by default: a screen question is usually about the screen. Unticking
   // it sends the question on its own, which is what 不用背景 used to be for.
-  const [sendScreenshot, setSendScreenshot] = useState(initialDraft?.sendScreenshot !== false)
+  const [sendScreenshot, setSendScreenshot] = useState((initialDraft?.sendScreenshot ?? (initialDraft?.type != null && !['poll', 'multiple_choice'].includes(initialDraft.type))))
   const [gradeWrittenAnswer, setGradeWrittenAnswer] = useState(false)
   const [interactionBusy, setInteractionBusy] = useState(false)
   const isInteraction = type === 'custom_quiz' && (quizType === 'ordering' || quizType === 'matching') && Boolean(onGenerateInteraction)
@@ -179,12 +183,14 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
     setBoardFormats(initialDraft?.boardFormats || [])
     setBoardMaxPosts(initialDraft?.boardMaxPosts ?? 1)
     setBoardSelfPaced(initialDraft?.boardSelfPaced === true)
+    setAudioAiGrading(initialDraft?.audioAiGrading !== false)
     setPrepareSeconds(initialDraft?.prepareSeconds ?? null)
     setAnswerSeconds(initialDraft?.answerSeconds ?? null)
     setInteraction(initialDraft?.interaction || { kind: preset === 'matching' ? 'matching' : 'ordering', items: [], tiles: [], sentenceMode: false, hasAnswer: true, shareScreenshot: false })
   }, [initialDraft, open, preset])
 
   const editableOptions = type === 'multiple_choice' || type === 'poll'
+  const inferOptions = hasCapture && editableOptions && options.every((option, index) => !option.trim() || option.trim() === String.fromCharCode(65 + index))
   const finalOptions = useMemo(() => {
     if (['short_answer', 'send_screen', 'pronunciation', 'oral_response', 'custom_quiz', 'file_upload', 'drawing', 'hotspot'].includes(type)) return []
     return options.map((option) => option.trim()).filter(Boolean)
@@ -222,7 +228,7 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
               promptText: direction,
               quizSettings: quizSettingsFrom(quizCount, quizType, direction, quizCoaching),
               prepareSeconds: null,
-              answerSeconds: null,
+              answerSeconds: selectedAnswerSeconds,
             })
             return
           }
@@ -231,12 +237,14 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
             // plain dispatch it has always been.
             type: isBoard ? 'board' : type,
             options: finalOptions,
+            inferOptions,
             allowMultiple: editableOptions && allowMultiple,
             // A board is a topic, so its prompt is the topic rather than
             // nothing — that is the one thing a plain dispatch does not have.
             promptText: type === 'send_screen' && !isBoard ? '' : promptText.trim(),
             useOriginalPrompt,
             gradeWrittenAnswer: gradedWritten,
+            audioAiGrading: spoken ? audioAiGrading : undefined,
             boardFormats: isBoard ? boardFormats : [],
             boardMaxPosts: isBoard ? boardMaxPosts : null,
             boardSelfPaced: isBoard && boardSelfPaced,
@@ -265,7 +273,10 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
               className={`${type === item.type ? 'selected-type' : 'ghost-button'}${item.type === 'send_screen' ? ' send-screen-type' : ''}`}
               key={item.type}
               type="button"
-              onClick={() => setType(item.type)}
+              onClick={() => {
+                setType(item.type)
+                if (type !== item.type) setSendScreenshot(!['poll', 'multiple_choice'].includes(item.type))
+              }}
             >
               {t(item.label)}
               {needsPicture(item.type) && <small>{t('typeNeedsPicture')}</small>}
@@ -298,7 +309,7 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
               <span>{t('allowMultiple')}</span>
             </label>
             <div className="panel-heading">
-              <h2>{t('options')}</h2>
+              <h2>{t('options')}{hasCapture && <small> · {handoffText(locale, 'inferOptions')}</small>}</h2>
               <button className="ghost-button icon-button" type="button" onClick={() => setOptions((current) => [...current, String.fromCharCode(65 + current.length)])}>
                 <Plus size={16} />
               </button>
@@ -451,6 +462,7 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
             />}
           </label>
         )}
+        {spoken && <label className="multi-select-setting"><input type="checkbox" checked={audioAiGrading} onChange={event => setAudioAiGrading(event.target.checked)} />{handoffText(locale, 'autoAudio')}</label>}
         {type === 'short_answer' && (
           <label className="multi-select-setting">
             <input type="checkbox" checked={gradedWritten} disabled={translation} onChange={(event) => setGradeWrittenAnswer(event.target.checked)} />
@@ -460,7 +472,7 @@ export function QuestionEditor({ groupRoster, preset, initialDraft, error, open,
         {(isInteraction || (type !== 'pronunciation' && type !== 'custom_quiz' && (type !== 'send_screen' || isBoard))) && (
           <OriginalPromptOption checked={useOriginalPrompt} error={error} onChange={setUseOriginalPrompt} />
         )}
-        {timed && (
+        {(timed || (type === 'custom_quiz' && !isInteraction)) && (
           <details className="teacher-disclosure timing-editor">
             <summary>{w.timing}</summary>
             {SPOKEN_TYPES.includes(type) && (

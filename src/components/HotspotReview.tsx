@@ -1,19 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Cursor, X } from '@phosphor-icons/react'
 import { HotspotImage } from './HotspotImage'
-import { getPresenterCredential } from '../lib/presenterAuth'
 import { parsePins, pinColor, pinLabel, type HotspotArea } from '../lib/hotspot'
-import { usePresenterText } from '../lib/presenterI18n'
-import { createSerializedReload } from '../lib/serializedReload'
-import { requireSupabase } from '../lib/supabase'
-
-type Scores = Array<{ participant_id: string; hits: number }>
-type HotspotResult = {
-  question: { id: string; title: string; prompt_text: string | null; max_pins: number | null; status?: string; hotspot_live?: boolean }
-  answers: Array<{ participant_id: string; participant_name: string; answer_values: string[] | null }>
-  imageUrl: string | null
-  scorecard?: { areas: HotspotArea[]; scores: Scores } | null
-}
+import { handoffText } from '../lib/handoffText'
+import { usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
+import { useHotspotResult, type HotspotScores } from '../lib/useHotspotResult'
 
 export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose }: {
   sessionId: string
@@ -22,59 +13,21 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   onClose: () => void
 }) {
   const t = usePresenterText()
-  const [result, setResult] = useState<HotspotResult | null>(null)
-  const [reload] = useState(createSerializedReload)
+  const locale = usePresenterLocale()
+  const stageId = useRef<string | null>(null)
+  const { result, loadFailed, request, load } = useHotspotResult(sessionId, questionId)
   const [anonymous, setAnonymous] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
   const [actionFailed, setActionFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [areas, setAreas] = useState<HotspotArea[]>([])
   const [redraw, setRedraw] = useState<number | null>(null)
-  const [preview, setPreview] = useState<Scores | null>(null)
-
-  const request = useCallback(async (action: string, requestedAreas?: HotspotArea[]) => {
-    const presenterToken = getPresenterCredential(sessionId)
-    if (presenterToken === null) throw new Error('Presenter authorization required.')
-    const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
-      body: { action, sessionId, presenterToken, questionId, areas: requestedAreas },
-    })
-    if (error || !data) throw error || new Error('Missing hotspot result.')
-    return data
-  }, [questionId, sessionId])
-
-  const load = useCallback(() => reload(async () => {
-    try {
-      setResult(await request('get_hotspot_result'))
-      setLoadFailed(false)
-    } catch {
-      setLoadFailed(true)
-    }
-  }), [reload, request])
-
-  useEffect(() => {
-    const supabase = requireSupabase()
-    const refresh = () => { void load() }
-    const channel = supabase.channel(`hotspot:${questionId}`)
-      .on('broadcast', { event: 'refresh' }, refresh)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'questions', filter: `id=eq.${questionId}` }, refresh)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'answers', filter: `question_id=eq.${questionId}` }, refresh)
-      .subscribe(status => { if (status === 'SUBSCRIBED') refresh() })
-    refresh()
-    // A disconnected room can still catch up; a connected room refreshes on
-    // the broadcast, including when the last pin is removed.
-    const timer = window.setInterval(refresh, 15_000)
-    window.addEventListener('online', refresh)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('online', refresh)
-      void supabase.removeChannel(channel)
-    }
-  }, [load, questionId])
+  const [preview, setPreview] = useState<HotspotScores | null>(null)
 
   const hiddenNames = anonymousEnabled || anonymous
   const answers = result?.answers || []
   const pins = answers.flatMap((entry, index) => parsePins(entry.answer_values).map(point => ({
     ...point,
+    participantId: entry.participant_id,
     label: pinLabel(entry.participant_name, hiddenNames, index),
     color: pinColor(entry.participant_id),
   })))
@@ -82,22 +35,26 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   const live = Boolean(result?.question.hotspot_live)
   const limit = result?.question.max_pins || 1
   const saved = result?.scorecard
-  const visibleAreas = saved?.areas || areas
+  const visibleAreas = locked ? saved?.areas || areas : [...(saved?.areas || []), ...areas]
   const scores = saved?.scores || preview
   const hitsByStudent = new Map(scores?.map(row => [row.participant_id, row.hits]))
-  const editable = live && locked && !saved && !busy
+  const editable = live && !busy && (locked ? !saved : (saved?.areas.length ?? 0) < 10)
 
   function changeAreas(next: HotspotArea[], replace: number | null = null) {
     setPreview(null)
+    stageId.current = null
     setAreas(next)
     setRedraw(replace)
   }
 
-  async function run(action: 'lock_hotspot_pins' | 'preview_hotspot_score' | 'confirm_hotspot_score') {
+  async function run(action: 'pause_hotspot_pins' | 'award_hotspot_stage' | 'preview_hotspot_score' | 'confirm_hotspot_score') {
     setBusy(true)
     setActionFailed(false)
     try {
-      const data = await request(action, areas)
+      const fields = action === 'pause_hotspot_pins' ? { paused: !result?.question.hotspot_pins_paused }
+        : action === 'award_hotspot_stage' ? { stageId: stageId.current ??= crypto.randomUUID() } : undefined
+      const data = await request(action, areas, fields)
+      if (action === 'award_hotspot_stage') changeAreas([])
       if (action === 'preview_hotspot_score') setPreview(data.scores)
       else await load()
     } catch {
@@ -126,8 +83,11 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
         {loadFailed && <div role="alert" className="error">{t('hotspotUpdateFailed')} <button type="button" onClick={() => void load()}>{t('tryAgainLater')}</button></div>}
         {actionFailed && <p role="alert" className="error">{t('hotspotUpdateFailed')}</p>}
         {!result && !loadFailed && <p className="muted">{t('loadingSession')}</p>}
-        {result && <p className="muted">{t(live ? 'hotspotLiveTally' : 'hotspotTally', { people: answers.length, pins: pins.length })}</p>}
-        {live && !locked && <button disabled={busy} type="button" onClick={() => void run('lock_hotspot_pins')}>{t('hotspotLock')}</button>}
+        {result && <p className="muted">{handoffText(locale, 'hotspotRespondents', { n: new Set(pins.map(pin => pin.participantId)).size })}</p>}
+        {live && !locked && <>
+          <button disabled={busy} type="button" onClick={() => void run('pause_hotspot_pins')}>{handoffText(locale, result?.question.hotspot_pins_paused ? 'resumePins' : 'pausePins')}</button>
+          <button disabled={!editable || areas.length !== 1} type="button" onClick={() => void run('award_hotspot_stage')}>{handoffText(locale, 'awardArea')}</button>
+        </>}
         {live && locked && (
           <>
             <p>{t(saved ? 'hotspotScoreSaved' : 'hotspotAreaInstructions', { used: visibleAreas.length, limit })}</p>
@@ -149,7 +109,7 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
                 imageUrl={result.imageUrl}
                 pins={pins}
                 areas={visibleAreas}
-                onDrawArea={editable && (areas.length < limit || redraw !== null) ? area => changeAreas(
+                onDrawArea={editable && (!locked || areas.length < limit || redraw !== null) ? area => changeAreas(!locked ? [area] :
                   redraw === null ? [...areas, area] : areas.map((previous, index) => index === redraw ? area : previous),
                 ) : undefined}
               />
@@ -162,7 +122,7 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
                   {visibleAreas.map((_, index) => (
                     <li key={index}>
                       <span>{t('hotspotArea', { n: index + 1 })}</span>
-                      {!saved && <>
+                      {locked && !saved && <>
                         <button aria-pressed={redraw === index} disabled={!editable} type="button" onClick={() => changeAreas(areas, redraw === index ? null : index)}>{t('hotspotRedraw')}</button>
                         <button disabled={!editable} type="button" onClick={() => changeAreas(areas.filter((_, at) => at !== index))}>{t('hotspotRemoveArea')}</button>
                       </>}

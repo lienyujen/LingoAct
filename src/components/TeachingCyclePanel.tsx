@@ -1,10 +1,12 @@
 import { OriginalPromptOption } from './OriginalPromptOption'
-import { ArrowClockwise } from '@phosphor-icons/react'
+import { ArrowClockwise, X } from '@phosphor-icons/react'
+import { handoffText } from '../lib/handoffText'
 import { edgeFunctionErrorMessage } from '../lib/edgeError'
 import { uiText } from '../lib/uiText'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { requireSupabase } from '../lib/supabase'
-import { usePresenterLocale } from '../lib/presenterI18n'
+import { usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
 import type { Participant, Question } from '../types'
 
 type Sample = { id: string; text: string; images: string[] }
@@ -13,6 +15,10 @@ type Props = { question: Question; sessionId: string; presenterToken: string; pa
 
 export function TeachingCyclePanel({ question, sessionId, presenterToken, participants, active, onDispatched }: Props) {
   const locale = usePresenterLocale()
+  const t = usePresenterText()
+  const [open, setOpen] = useState(false)
+  const dialogTitleId = useId()
+  const title = handoffText(locale, 'teachingFollowup')
   const zh = ['zh-TW', 'zh-CN', 'ja'].includes(locale)
   const redoLabel = locale === 'zh-CN' ? '重新做一次' : locale === 'ja' ? 'もう一度取り組む' : locale === 'en' ? 'Do it again' : '重新做一次'
   const [mode, setMode] = useState('')
@@ -66,15 +72,25 @@ export function TeachingCyclePanel({ question, sessionId, presenterToken, partic
     const data = await call(mode === 'followup' ? 'teaching_repeat' : mode === 'pair' ? 'teaching_pair' : 'teaching_discuss', {
       focus, useOriginalPrompt, responseType: mode === 'followup' ? 'short_answer' : undefined, sampleIds: selected, participantIds: roster, materialA, materialB,
     })
+    setOpen(false)
     onDispatched(data.question)
   }
   async function resendOriginal() {
     const data = await call('repeat_assignment', { requestId: crypto.randomUUID() })
+    setOpen(false)
     onDispatched(data.question)
   }
   const canSetFocus = ['short_answer', 'pronunciation', 'oral_response', 'custom_quiz'].includes(question.type) && question.teaching_mode !== 'pair'
-  return <details className="panel teaching-cycle-panel">
-    <summary>{zh ? uiText("下一步教學") : 'Follow-up'}</summary>
+  return <>
+    <button className="ghost-button workspace-followup" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{title}</button>
+    {open && createPortal(
+      <dialog aria-labelledby={dialogTitleId} className="modal teaching-cycle-panel"
+        ref={element => { if (element && !element.open) element.showModal() }}
+        onCancel={event => { event.preventDefault(); setOpen(false) }}>
+        <header className="panel-heading">
+          <h2 id={dialogTitleId}>{title}</h2>
+          <button className="icon-button" type="button" title={t('close')} aria-label={t('close')} onClick={() => setOpen(false)}><X size={18} /></button>
+        </header>
     <div className="teaching-cycle-actions">
       <button disabled={busy || !active} type="button" onClick={() => void run(resendOriginal)}><ArrowClockwise size={16} /> {redoLabel}</button>
       <button disabled={busy} type="button" onClick={() => { setMode('discuss'); void run(loadSamples) }}>{zh ? uiText("挑作品討論") : 'Discuss work'}</button>
@@ -118,5 +134,7 @@ export function TeachingCyclePanel({ question, sessionId, presenterToken, partic
     </div>}
     {pairs.map((p, i) => <article key={p.id}><strong>{zh ? uiText("第") : 'Pair'} {i + 1} {zh ? uiText("組") : ''}: {participants.find(v => v.id === p.participant_a)?.name} / {participants.find(v => v.id === p.participant_b)?.name}</strong><p>{p.result || (zh ? uiText("尚未送出") : 'Not submitted')}</p></article>)}
     {error && <p role="alert" className="error">{uiText(error)}</p>}
-  </details>
+      </dialog>, document.body,
+    )}
+  </>
 }

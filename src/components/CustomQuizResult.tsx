@@ -7,12 +7,14 @@ import { createPortal } from 'react-dom'
 import { ArrowsOut, Brain, Check, CircleNotch, Clock, FloppyDisk, Play, Plus, Sparkle, Square, Trash, X } from '@phosphor-icons/react'
 import type { PresenterQuizResults, Question, QuizItemAnswer, WritingReviewSaveInput } from '../types'
 import { usePresenterLocale, usePresenterText } from '../lib/presenterI18n'
+import { localizedFeedback } from '../lib/localizedContent'
 import { RevisedWriting } from './RevisedWriting'
 import { QuestionActivityStatus } from './QuestionActivityStatus'
 import { InteractionResults } from './InteractionResults'
 import { ListeningPlayer } from './ListeningPlayer'
 import { ReadingPassageView } from './ReadingPassageView'
 import { QuizItemResponses } from './QuizItemResponses'
+import { SurveyResponses } from './SurveyResponses'
 import { classroomMessage } from '../lib/classroomMessages'
 
 type Props = {
@@ -300,7 +302,7 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
   }
   // 寫作教練 and a deck both begin with graded=false, but only the writing can
   // receive a later whole-piece mark. They therefore stay separate branches.
-  const writing = results.quiz.graded === false && !flashcard && !pictureWriting && !results.quiz.interaction_mode
+  const writing = results.quiz.graded === false && !results.quiz.original_exam && !flashcard && !pictureWriting && !results.quiz.interaction_mode
   const rubric = writing && writingContext ? guoyuWritingRubric(writingContext.track, writingContext.framework, writingContext.level) : null
 
   const graded = results.attempts.filter((attempt) => attempt.status === 'graded')
@@ -405,6 +407,14 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
     setExpanded(true)
   }
 
+  if (typeof results.quiz.survey_description === 'string') return <section className="panel result-panel custom-quiz-result">
+    <div className="result-heading"><h2>{results.quiz.title}</h2>
+      {(stoppable || resumable) && <button type="button" disabled={toggling} onClick={() => void toggleAnswering()}>{resumable ? t('resumeAnswering') : t('stopAnswering')}</button>}
+    </div>
+    {error && <p className="error">{error}</p>}
+    <QuestionActivityStatus question={question} /> <span>{results.attempts.length} / {onlineCount}</span>
+    <SurveyResponses results={results} anonymousEnabled={anonymousEnabled} />
+  </section>
   if (results.quiz.interaction_mode) return <section className="panel result-panel custom-quiz-result">
     <div className="result-heading"><h2>{results.quiz.title}</h2><div>
       {(stoppable || resumable) && <button type="button" disabled={toggling} onClick={() => void toggleAnswering()}>{resumable ? t('resumeAnswering') : t('stopAnswering')}</button>}
@@ -711,7 +721,7 @@ export function CustomQuizResult({ anonymousEnabled, writingContext, question, r
                 )}
               </div>
             )}
-            {!writing && attempt.feedback?.zh_tw && <p>{attempt.feedback.zh_tw}</p>}
+            {!writing && attempt.feedback && <p>{localizedFeedback(attempt.feedback, locale)}</p>}
             {pictureWriting && (
               <button className="picture-writing-attempt" type="button" onClick={() => { setSelectedAttemptId(attempt.id); setExpanded(true) }}>
                 {pictureSegments(attempt.id).map((segment, panelIndex) => (

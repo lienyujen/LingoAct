@@ -8,6 +8,7 @@ import { BoardReviewPage } from './routes/BoardReviewPage'
 import { HotspotReviewPage } from './routes/HotspotReviewPage'
 import { SubmissionReviewPage } from './routes/SubmissionReviewPage'
 import { HomePage } from './routes/HomePage'
+import { JoinDisplayPage } from './routes/JoinDisplayPage'
 import { JoinPage } from './routes/JoinPage'
 import { ParticipantPage } from './routes/ParticipantPage'
 import { RosterPage } from './routes/RosterPage'
@@ -57,6 +58,7 @@ function AppRoutes() {
   const isDesktopPresenter = isDesktop && location.pathname.startsWith('/presenter/') && location.pathname !== '/presenter/new'
   const isSessionReport = location.pathname.startsWith('/session-report/')
   const isWordCloud = location.pathname.startsWith('/word-cloud/')
+  const isJoinDisplay = location.pathname === '/join-display'
   const isRoster = location.pathname.startsWith('/roster/')
 
   // A downloaded build has no project baked in, so ask the presenter for theirs
@@ -72,13 +74,14 @@ function AppRoutes() {
 
   return (
     <div className={isDesktop ? 'desktop-shell' : undefined}>
-      {!isDesktopOverlay && !isDesktopPresenter && !isCustomQuizReview && !isReadingReview && !isHotspotReview && !isSubmissionReview && !isBoardReview && !isRoster && (
+      {!isDesktopOverlay && !isDesktopPresenter && !isCustomQuizReview && !isReadingReview && !isHotspotReview && !isSubmissionReview && !isBoardReview && !isRoster && !isJoinDisplay && (
         <DesktopWindowChrome
           confirmClose={!isWordCloud}
           onBack={isSessionReport ? returnFromSessionReport : undefined}
         />
       )}
       <Routes>
+        <Route path="/join-display" element={isDesktop ? <JoinDisplayPage /> : <Navigate to="/" replace />} />
         <Route path="/" element={<HomePage />} />
         <Route path="/presenter/new" element={isDesktop ? <PresenterNewPage /> : <Navigate to="/" replace />} />
         <Route path="/presenter/:sessionId" element={isDesktop ? <PresenterPage /> : <Navigate to="/" replace />} />

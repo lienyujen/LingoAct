@@ -76,6 +76,7 @@ const translations: Record<string, Partial<typeof en>> = {
     reference: '参考答案', showNames: '显示姓名', answerDetails: '逐题作答详情',
   },
   ja: {
+    oralTask: '課題の達成', oralIntelligibility: '伝わりやすさ', oralContext: '場面と内容', oralTextType: '話のまとまり', oralEvidenceLimits: 'この録音で確認できた範囲', oralClassroomScore: 'この課題の点数',
     screenCaptureUnavailable: '画面をキャプチャできませんでした。もう一度お試しください。',
     readAloudFeedback: '音読フィードバック',
     readAloudNeedsConfirmation: '要確認',

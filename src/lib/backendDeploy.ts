@@ -244,7 +244,7 @@ export async function verifyBackend(ref: string, token: string) {
             'participant_points','board_posts','board_reactions'
           )) as tables,
        (select count(*) from storage.buckets
-          where id in ('lingoact-screenshots','lingoact-recordings','lingoact-files')) as buckets,
+          where id in ('lingoact-screenshots','lingoact-recordings','lingoact-files','lingoact-teacher-files')) as buckets,
        (select count(*) from public.bopomofo_readings) as readings,
        (select array(
           select distinct app_table
@@ -295,8 +295,8 @@ export async function verifyBackend(ref: string, token: string) {
   if (Number(first.columns) < 11) {
     throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/11）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
   }
-  if (Number(first.buckets) < 3) {
-    throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/3）。請到 Supabase 後台 → Storage 手動建立 lingoact-screenshots（公開）、lingoact-files（公開）與 lingoact-recordings（非公開）。`)
+  if (Number(first.buckets) < 4) {
+    throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/4）。請到 Supabase 後台 → Storage 手動建立 lingoact-screenshots（公開）、lingoact-files（公開）、lingoact-recordings（非公開）與 lingoact-teacher-files（非公開）。`)
   }
 }
 
